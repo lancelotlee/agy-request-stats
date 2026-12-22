@@ -44,15 +44,27 @@
 - 零第三方 npm 依赖，无需 `npm install`
 
 ### 安装到本地 Antigravity
-将本仓库目录放置到 Antigravity 插件目录：
+将本仓库目录复制到 Antigravity 插件目录：
 
 - **Windows**: `%USERPROFILE%\.gemini\config\plugins\agy-request-stats\`
 - **macOS / Linux**: `~/.gemini/config/plugins/agy-request-stats/`
 
 随后在 Antigravity 的 **Plugins Manager** 中启用 **AGY Request Stats** 即可。
 
+## 本地开发与测试
+
 ### 运行单元测试
 
 ```bash
 node --test sidecars/stats/test/*.test.mjs
 ```
+
+### 同步修改到本机 Antigravity（可选）
+
+如果你在独立源码仓库中开发调试（推荐，避免把 `.git` 放在插件安装目录），可使用跨平台零依赖同步脚本：
+
+```bash
+node scripts/sync.mjs
+```
+
+脚本会先执行全部单元测试，再将运行时插件文件同步到 `~/.gemini/config/plugins/agy-request-stats/`（支持 `--dry-run`、`--skip-tests`、`--target <dir>`）。同步后在 **Plugins Manager** 开关一次插件即可热重启 Sidecar。

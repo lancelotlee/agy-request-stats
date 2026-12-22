@@ -105,11 +105,19 @@ node --check sidecars/stats/main.mjs
 node --check mcp/server.mjs
 ```
 
-### Local Antigravity Installation / Testing
+### Local Development Sync Workflow
 
-1. Copy or sync this repository into `~/.gemini/config/plugins/agy-request-stats/`.
-2. In Antigravity, toggle **AGY Request Stats** off and on in the Plugins Manager to hot-restart the sidecar after code changes.
-3. Open **Request Stats** from the side pane (`sidecar://agy-request-stats/stats/`) or query via MCP tools (`agy_stats_summary`, `agy_stats_by_model`, `agy_stats_recent_calls`).
+Keep this repository as the source of truth outside Antigravity's installed plugins directory (never store `.git` inside `~/.gemini/config/plugins/`).
+
+For local plugin development on Windows, macOS, or Linux, an optional cross-platform sync helper (`scripts/sync.mjs`) is included:
+
+```bash
+node scripts/sync.mjs
+```
+
+- Runs `node --test` first and aborts on failure (pass `--skip-tests` to bypass, `--dry-run` to preview, or `--target <dir>` for a custom install path).
+- Copies only the runtime plugin bundle (`plugin.json`, `mcp_config.json`, `README.md`, `assets/`, `mcp/`, `sidecars/`, `skills/`) into `~/.gemini/config/plugins/agy-request-stats/`, excluding `.git/`, `scripts/`, `AGENTS.md`, and local database files.
+- After syncing, toggle **AGY Request Stats** off and back on in Antigravity's Plugins Manager (`customization://agy-request-stats`) to hot-restart the sidecar, then open **Request Stats** (`sidecar://agy-request-stats/stats/`).
 
 ## 5. Change Checklist
 
@@ -118,3 +126,4 @@ Before finalizing any change:
 1. Run `node --test sidecars/stats/test/*.test.mjs` and ensure 100% pass with 0 failures.
 2. Add or update unit tests in `sidecars/stats/test/` for any bug fix or behavioral change (especially SQLite migration/sync, pricing merge, or metric/time-series logic).
 3. If changing side-pane API payloads (`sidecars/stats/lib/server.mjs`) or MCP schemas (`mcp/server.mjs`), keep backward compatibility with legacy parameters and update `skills/request-stats/SKILL.md` and `README.md` when user-facing behavior changes.
+4. When developing locally against an installed Antigravity instance, run `node scripts/sync.mjs` after tests pass to update the installed runtime bundle.
