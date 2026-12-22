@@ -446,6 +446,9 @@
                 ${calls.map(c => {
                   const key = `${c.cascadeId}:${c.callIndex}`;
                   const isHi = highlightKey && highlightKey === key;
+                  const speedCell = c.speedFiltered
+                    ? `<span class="badge" title="${esc(`流式耗时 ${fmtSec(c.streamSec)} / 输出 ${fmtInt(c.outputTokens)} tok 未达有效流式阈值（整包或工具调用突发），已排除出均速与峰值；原始值 ${fmtSpeed(c.rawSpeed)}`)}">突发(已过滤)</span>`
+                    : fmtSpeed(c.speed);
                   return `
                     <tr class="${isHi ? 'hi-row' : ''}" data-call-key="${esc(key)}">
                       <td class="nowrap">${esc(fmtTime(c.timestampMs))}</td>
@@ -454,7 +457,7 @@
                       <td>${fmtPct(c.cacheHitRate)}</td>
                       <td>${fmtUsd(c.costUsd)}</td>
                       <td>${fmtSec(c.ttftSec)}</td>
-                      <td>${fmtSpeed(c.speed)}</td>
+                      <td>${speedCell}</td>
                     </tr>
                   `;
                 }).join('')}

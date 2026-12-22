@@ -179,7 +179,7 @@ export function parseGeneratorEntry(entry, callIndex, context = {}) {
     usage.outputTokens ?? usage.output_tokens ?? usage.candidatesTokenCount ?? usage.completionTokens,
   );
   const thinkingTokens = parseNonNegInt(
-    usage.thinkingTokens ?? usage.thinking_tokens ?? usage.thoughtsTokenCount ?? usage.reasoningTokens ?? usage.reasoning_tokens,
+    usage.thinkingOutputTokens ?? usage.thinking_output_tokens ?? usage.thinkingTokens ?? usage.thinking_tokens ?? usage.thoughtsTokenCount ?? usage.reasoningTokens ?? usage.reasoning_tokens,
   );
 
   if (!modelDisplay && !modelRaw && inputTokens === 0 && cacheReadTokens === 0 && outputTokens === 0) {

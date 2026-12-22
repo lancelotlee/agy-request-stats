@@ -129,9 +129,10 @@ export function buildAnalyticsPayload({ store, pricing, settings, params = {}, c
   const limit = Math.min(200, Math.max(10, Number(params.limit) || 60));
   const sort = String(params.sort || 'time_desc');
 
-  let enriched = calls.map(c => enrichCallRecord(c, pricing));
-  if (sort === 'speed_desc') enriched.sort((a, b) => (b.speed || -1) - (a.speed || -1));
-  else if (sort === 'cost_desc') enriched.sort((a, b) => b.costUsd - a.costUsd);
+  let enriched = calls.map(c => enrichCallRecord(c, pricing, metricOptions));
+  if (sort === 'speed_desc') {
+    enriched.sort((a, b) => (b.speed ?? -1) - (a.speed ?? -1) || (b.rawSpeed ?? -1) - (a.rawSpeed ?? -1));
+  } else if (sort === 'cost_desc') enriched.sort((a, b) => b.costUsd - a.costUsd);
   else if (sort === 'ttft_desc') enriched.sort((a, b) => (b.ttftSec || -1) - (a.ttftSec || -1));
   else if (sort === 'tokens_desc') enriched.sort((a, b) => b.totalTokens - a.totalTokens);
 
@@ -310,14 +311,21 @@ export class PanelServer {
           })
         : this.store.queryCalls({ sinceMs: win.sinceMs, model, scope });
 
+      const cfg = this.settings.value;
+      const exportOpts = {
+        filterShortBursts: cfg.filterShortBursts,
+        minStreamSec: cfg.minStreamSec,
+        minAvgOutputTokens: cfg.minAvgOutputTokens,
+        minPeakOutputTokens: cfg.minPeakOutputTokens,
+      };
       const tag = `${conversationScope}-${range}`;
       if (format === 'json') {
-        const rows = calls.map(c => enrichCallRecord(c, this.pricing));
+        const rows = calls.map(c => enrichCallRecord(c, this.pricing, exportOpts));
         return send(res, 200, 'application/json; charset=utf-8', JSON.stringify(rows, null, 2), {
           'Content-Disposition': `attachment; filename="agy-request-stats-${tag}.json"`,
         });
       }
-      const csv = callsToCsv(calls, this.pricing);
+      const csv = callsToCsv(calls, this.pricing, exportOpts);
       return send(res, 200, 'text/csv; charset=utf-8', `\uFEFF${csv}`, {
         'Content-Disposition': `attachment; filename="agy-request-stats-${tag}.csv"`,
       });

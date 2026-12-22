@@ -345,6 +345,9 @@
                 <tbody>
                   ${data.recentCalls.map(c => {
                     const key = `${c.cascadeId}:${c.callIndex}`;
+                    const speedCell = c.speedFiltered
+                      ? `<span class="badge" title="${esc(`流式耗时 ${fmtSec(c.streamSec)} / 输出 ${fmtInt(c.outputTokens)} tok 未达有效流式阈值（服务端整包或工具调用突发），已排除出均速与峰值统计；原始值 ${fmtSpeed(c.rawSpeed)}`)}">突发(已过滤)</span>`
+                      : fmtSpeed(c.speed);
                     return `
                       <tr class="${highlightKey === key ? 'hi-row' : ''}">
                         <td>${esc(fmtTime(c.timestampMs))}</td>
@@ -355,7 +358,7 @@
                         <td>${fmtUsd(c.costUsd)}</td>
                         <td>${fmtSec(c.ttftSec)}</td>
                         <td>${fmtSec(c.streamSec)}</td>
-                        <td>${fmtSpeed(c.speed)}</td>
+                        <td>${speedCell}</td>
                       </tr>
                     `;
                   }).join('')}

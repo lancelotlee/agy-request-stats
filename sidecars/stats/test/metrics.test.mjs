@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { callsToCsv, computeByModel, computeSummary, computeTimeSeries } from '../lib/metrics.mjs';
+import { callsToCsv, computeByModel, computeSummary, computeTimeSeries, enrichCallRecord } from '../lib/metrics.mjs';
 import { PricingEngine } from '../lib/pricing.mjs';
 
 test('computeSummary calculates all 7 dimensions accurately and filters short burst spikes', () => {
@@ -103,4 +103,33 @@ test('computeTimeSeries aligns to local hours/days and backfills continuous time
   assert.equal(weekSeries[0].granularity, 'day');
   assert.equal(new Date(weekSeries[6].bucketMs).getHours(), 0);
   assert.equal(weekSeries[6].requests, 1);
+});
+
+test('enrichCallRecord flags short buffered bursts as speedFiltered while preserving rawSpeed', () => {
+  const pricing = new PricingEngine();
+  const burstCall = {
+    cascadeId: 'c1', callIndex: 41, timestampMs: 1700000001000,
+    modelDisplay: 'Gemini Neon (High)', modelRaw: 'gemini-4-neon-high', isSubagent: 0,
+    inputTokens: 3348, cacheReadTokens: 218800, cacheWriteTokens: 0, outputTokens: 678,
+    ttftSec: 9.17, streamSec: 0.0447,
+  };
+  const normalCall = {
+    cascadeId: 'c1', callIndex: 42, timestampMs: 1700000005000,
+    modelDisplay: 'Gemini Neon (High)', modelRaw: 'gemini-4-neon-high', isSubagent: 0,
+    inputTokens: 1000, cacheReadTokens: 50000, cacheWriteTokens: 0, outputTokens: 600,
+    ttftSec: 5.0, streamSec: 3.0,
+  };
+
+  const filtered = enrichCallRecord(burstCall, pricing, { filterShortBursts: true, minStreamSec: 1.0, minAvgOutputTokens: 20 });
+  assert.equal(filtered.speedFiltered, true);
+  assert.equal(filtered.speed, null);
+  assert.ok(filtered.rawSpeed > 15000);
+
+  const unfiltered = enrichCallRecord(burstCall, pricing, { filterShortBursts: false });
+  assert.equal(unfiltered.speedFiltered, false);
+  assert.ok(unfiltered.speed > 15000);
+
+  const normal = enrichCallRecord(normalCall, pricing, { filterShortBursts: true, minStreamSec: 1.0, minAvgOutputTokens: 20 });
+  assert.equal(normal.speedFiltered, false);
+  assert.equal(normal.speed, 200);
 });

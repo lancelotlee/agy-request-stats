@@ -391,29 +391,41 @@ export function computeTimeSeries(calls, bucketMs, pricingEngine, options = {}) 
     }));
 }
 
-export function enrichCallRecord(call, pricingEngine) {
+export function enrichCallRecord(call, pricingEngine, rawOptions = {}) {
+  const opts = { ...DEFAULT_METRICS_OPTIONS, ...rawOptions };
+  const minStream = opts.filterShortBursts ? Math.max(0.05, Number(opts.minStreamSec) || 1.0) : 0.05;
+  const minAvgOut = opts.filterShortBursts ? Math.max(1, Number(opts.minAvgOutputTokens) || 20) : 1;
   const cost = pricingEngine.calculateCallCost(call);
   const totalInput = (call.inputTokens || 0) + (call.cacheReadTokens || 0);
-  const speed = call.streamSec && call.streamSec > 0 && call.outputTokens > 0
-    ? call.outputTokens / call.streamSec
+  const outTok = Math.max(0, Number(call.outputTokens) || 0);
+  const rawSpeed = call.streamSec && call.streamSec > 0 && outTok > 0
+    ? outTok / call.streamSec
     : null;
+  const speedFiltered = Boolean(
+    rawSpeed != null &&
+    opts.filterShortBursts &&
+    (call.streamSec < minStream || outTok < minAvgOut),
+  );
+  const speed = speedFiltered ? null : rawSpeed;
   return {
     ...call,
     totalInput,
-    totalTokens: totalInput + (call.cacheWriteTokens || 0) + (call.outputTokens || 0),
+    totalTokens: totalInput + (call.cacheWriteTokens || 0) + outTok,
     cacheHitRate: totalInput > 0 ? (call.cacheReadTokens || 0) / totalInput : null,
     speed,
+    rawSpeed,
+    speedFiltered,
     costUsd: cost.totalUsd,
     cacheSavingsUsd: cost.cacheSavingsUsd,
     pricingSource: cost.source,
   };
 }
 
-export function callsToCsv(calls, pricingEngine) {
+export function callsToCsv(calls, pricingEngine, rawOptions = {}) {
   const header = [
     'timestamp', 'cascade_id', 'call_index', 'conversation_title', 'scope',
     'model', 'input_tokens', 'cache_read_tokens', 'cache_write_tokens', 'output_tokens',
-    'cache_hit_rate', 'ttft_sec', 'stream_sec', 'speed_tok_s', 'cost_usd', 'cache_savings_usd', 'pricing_source', 'data_source',
+    'cache_hit_rate', 'ttft_sec', 'stream_sec', 'speed_tok_s', 'raw_speed_tok_s', 'speed_filtered', 'cost_usd', 'cache_savings_usd', 'pricing_source', 'data_source',
   ];
   const escape = val => {
     const str = val == null ? '' : String(val);
@@ -421,7 +433,7 @@ export function callsToCsv(calls, pricingEngine) {
   };
   const lines = [header.join(',')];
   for (const raw of calls) {
-    const c = enrichCallRecord(raw, pricingEngine);
+    const c = enrichCallRecord(raw, pricingEngine, rawOptions);
     lines.push([
       c.timestampMs ? new Date(c.timestampMs).toISOString() : '',
       c.cascadeId,
@@ -437,6 +449,8 @@ export function callsToCsv(calls, pricingEngine) {
       c.ttftSec == null ? '' : c.ttftSec.toFixed(4),
       c.streamSec == null ? '' : c.streamSec.toFixed(4),
       c.speed == null ? '' : c.speed.toFixed(2),
+      c.rawSpeed == null ? '' : c.rawSpeed.toFixed(2),
+      c.speedFiltered ? 'true' : 'false',
       c.costUsd.toFixed(6),
       c.cacheSavingsUsd.toFixed(6),
       c.pricingSource,

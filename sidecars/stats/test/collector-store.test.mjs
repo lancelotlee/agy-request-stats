@@ -27,7 +27,7 @@ test('parseGeneratorEntry tolerates camelCase and snake_case schemas', () => {
       model: 'gemini-4-neon-high',
       timeToFirstToken: '1.5s',
       streamingDuration: '8.0s',
-      usage: { inputTokens: 12000, cacheReadTokens: 18000, outputTokens: 640 },
+      usage: { inputTokens: 12000, cacheReadTokens: 18000, outputTokens: 640, thinkingOutputTokens: 120 },
     },
   }, 0, { cascadeId: 'conv-1', isSubagent: false, fallbackTimestampMs: 1700000000000 });
 
@@ -35,6 +35,7 @@ test('parseGeneratorEntry tolerates camelCase and snake_case schemas', () => {
   assert.equal(camel.inputTokens, 12000);
   assert.equal(camel.cacheReadTokens, 18000);
   assert.equal(camel.outputTokens, 640);
+  assert.equal(camel.thinkingTokens, 120);
   assert.equal(camel.ttftSec, 1.5);
   assert.equal(camel.streamSec, 8.0);
 

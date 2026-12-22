@@ -79,6 +79,12 @@ test('PanelServer enforces token auth and serves overview, pricing, settings, ex
       inputTokens: 5_000, cacheReadTokens: 45_000, cacheWriteTokens: 0, outputTokens: 1200,
       ttftSec: 1.2, streamSec: 8.0, source: 'ls_rpc',
     },
+    {
+      cascadeId: 'sess-1', callIndex: 2, stepIndex: 4, timestampMs: now - 500,
+      modelRaw: 'gemini-4-neon-high', modelDisplay: 'Gemini Neon (High)', isSubagent: false,
+      inputTokens: 1_000, cacheReadTokens: 19_000, cacheWriteTokens: 0, outputTokens: 678,
+      ttftSec: 9.17, streamSec: 0.0447, source: 'ls_rpc',
+    },
   ]);
 
   const server = new PanelServer({
@@ -104,17 +110,24 @@ test('PanelServer enforces token auth and serves overview, pricing, settings, ex
     assert.match(await htmlRes.text(), /AGY Request Stats/);
 
     // Authorized overview returns all 7 metrics for orthogonal conversationScope + range
-    const ovRes = await fetch(`${base}/api/overview?conversationScope=current&range=all`, {
+    const ovRes = await fetch(`${base}/api/overview?conversationScope=current&range=all&sort=speed_desc`, {
       headers: { 'x-sidecar-token': 'secret-test-token' },
     });
     assert.equal(ovRes.status, 200);
     const ov = await ovRes.json();
     assert.equal(ov.conversationScope, 'current');
     assert.equal(ov.range, 'all');
-    assert.equal(ov.summary.requests.total, 2);
-    assert.ok(Math.abs(ov.summary.cache.hitRate - 0.85) < 1e-9);
+    assert.equal(ov.summary.requests.total, 3);
+    assert.ok(Math.abs(ov.summary.cache.hitRate - (104000 / 120000)) < 1e-9);
     assert.equal(ov.summary.peakSpeed.tokPerSec, 150);
     assert.ok(ov.summary.cost.totalUsd > 0);
+    // Short buffered burst (callIndex 2, 15k raw tok/s) must rank behind valid streaming calls and be flagged
+    assert.equal(ov.recentCalls[0].callIndex, 1);
+    assert.equal(ov.recentCalls[0].speedFiltered, false);
+    assert.equal(ov.recentCalls[2].callIndex, 2);
+    assert.equal(ov.recentCalls[2].speedFiltered, true);
+    assert.equal(ov.recentCalls[2].speed, null);
+    assert.ok(ov.recentCalls[2].rawSpeed > 15000);
 
     // Orthogonal current conversation + 24h filter and legacy range=session compatibility
     const legacyRes = await fetch(`${base}/api/overview?range=session`, {
@@ -124,7 +137,7 @@ test('PanelServer enforces token auth and serves overview, pricing, settings, ex
     const legacyOv = await legacyRes.json();
     assert.equal(legacyOv.conversationScope, 'current');
     assert.equal(legacyOv.range, 'all');
-    assert.equal(legacyOv.summary.requests.total, 2);
+    assert.equal(legacyOv.summary.requests.total, 3);
 
     // Save settings & custom pricing
     const setRes = await fetch(`${base}/api/settings`, {
@@ -154,7 +167,7 @@ test('PanelServer enforces token auth and serves overview, pricing, settings, ex
       method: 'tools/call',
       params: { name: 'agy_stats_summary', arguments: { range: 'all' } },
     }, env);
-    assert.equal(callResp.result.structuredContent.summary.requests.total, 2);
+    assert.equal(callResp.result.structuredContent.summary.requests.total, 3);
     assert.equal(callResp.result.structuredContent.summary.peakSpeed.tokPerSec, 150);
   } finally {
     await server.stop();

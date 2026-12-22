@@ -202,9 +202,10 @@ export function executeTool(name, args = {}, env = process.env) {
   if (name === 'agy_stats_recent_calls') {
     const sort = String(args.sort || 'time_desc');
     const limit = Math.min(50, Math.max(1, Number(args.limit) || 15));
-    const enriched = calls.map(c => enrichCallRecord(c, pricing));
-    if (sort === 'speed_desc') enriched.sort((a, b) => (b.speed || -1) - (a.speed || -1));
-    else if (sort === 'ttft_desc') enriched.sort((a, b) => (b.ttftSec || -1) - (a.ttftSec || -1));
+    const enriched = calls.map(c => enrichCallRecord(c, pricing, metricOpts));
+    if (sort === 'speed_desc') {
+      enriched.sort((a, b) => (b.speed ?? -1) - (a.speed ?? -1) || (b.rawSpeed ?? -1) - (a.rawSpeed ?? -1));
+    } else if (sort === 'ttft_desc') enriched.sort((a, b) => (b.ttftSec || -1) - (a.ttftSec || -1));
     else if (sort === 'cost_desc') enriched.sort((a, b) => b.costUsd - a.costUsd);
     else if (sort === 'tokens_desc') enriched.sort((a, b) => b.totalTokens - a.totalTokens);
     return {
