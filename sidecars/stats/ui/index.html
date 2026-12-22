@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AGY Request Stats</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: rgba(15, 23, 42, 0.10);
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.10);
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --input-bg: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1219;
+        --card: #161a24;
+        --text: #e5e7eb;
+        --muted: #94a3b8;
+        --border: rgba(255, 255, 255, 0.10);
+        --accent: #38bdf8;
+        --accent-soft: rgba(56, 189, 248, 0.14);
+        --input-bg: #1e2330;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 12.5px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .seg { display: inline-flex; background: var(--card); border: 1px solid var(--border); padding: 2px; border-radius: 8px; gap: 2px; }
+    .seg button {
+      border: 0; background: transparent; color: var(--muted);
+      padding: 4px 8px; border-radius: 6px; font: 600 11.5px/1 inherit; cursor: pointer;
+    }
+    .seg button.active { background: var(--accent); color: #fff; }
+    select, input {
+      background: var(--input-bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 7px; padding: 5px 8px; font: 12px/1.2 inherit;
+    }
+    .btn {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 7px; padding: 5px 10px; font: 600 11.5px/1 inherit; cursor: pointer;
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .banner {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      font-size: 11.5px; color: var(--muted);
+    }
+    .banner code {
+      background: var(--accent-soft); color: var(--text); padding: 1px 5px; border-radius: 4px; font-size: 11px;
+    }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+    }
+    .kpi.clickable { cursor: pointer; }
+    .kpi.clickable:hover { border-color: var(--accent); }
+    .kpi-lbl { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+    .kpi-val { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 3px; }
+    .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); padding: 0 10px; overflow-x: auto; }
+    .tabs button {
+      border: 0; background: transparent; color: var(--muted);
+      padding: 9px 12px; font: 600 12px/1 inherit; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap;
+    }
+    .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .panel-body { padding: 12px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+    .hi-row { background: var(--accent-soft); }
+    .badge { display: inline-block; font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); margin-left: 4px; }
+    .badge.warn { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
+    .badge.ok { background: rgba(16, 185, 129, 0.18); color: var(--ok); }
+    .empty { text-align: center; padding: 28px 12px; color: var(--muted); }
+    .rate-inp { width: 74px; padding: 3px 6px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+    .action-row { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+    details.archived-box { margin: 10px 0 14px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
+    details.archived-box summary { cursor: pointer; font-weight: 600; font-size: 12px; color: var(--muted); }
+    .cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 10px; }
+    .cfg-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--muted); }
+    .legend { display: flex; gap: 14px; font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+    .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+    .muted { color: var(--muted); font-size: 11px; }
+    .link-btn { background: none; border: 0; color: var(--accent); cursor: pointer; font-size: 11.5px; padding: 0; }
+    @media (max-width: 640px) {
+      .form-grid { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="app">加载统计数据中...</div>
+  <script>
+    (() => {
+      const qs = new URLSearchParams(location.search);
+      const token = qs.get('token') || '';
+      const headers = token ? { 'x-sidecar-token': token } : {};
+
+      let data = null;
+      let activeTab = 'models';
+      let trendMetric = 'tokens';
+      let highlightKey = null;
+      const filter = { conversationScope: 'current', range: 'all', scope: 'all', model: 'all', sort: 'time_desc' };
+
+      const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const fmtInt = n => n == null || !Number.isFinite(n) ? '—' : n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : Math.round(n).toLocaleString();
+      const fmtPct = r => r == null || !Number.isFinite(r) ? '—' : (r * 100).toFixed(1) + '%';
+      const fmtUsd = v => !Number.isFinite(v) || v === 0 ? '$0.00' : v < 0.01 ? '$' + v.toFixed(4) : v < 1 ? '$' + v.toFixed(3) : '$' + v.toFixed(2);
+      const fmtSec = s => s == null || !Number.isFinite(s) ? '—' : (s < 10 ? s.toFixed(2) : s.toFixed(1)) + 's';
+      const fmtSpeed = v => v == null || !Number.isFinite(v) ? '—' : (v >= 100 ? Math.round(v) : v.toFixed(1)) + ' tok/s';
+      const fmtTime = ms => {
+        if (!ms) return '—';
+        const d = new Date(ms);
+        const p = n => String(n).padStart(2, '0');
+        return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+      };
+
+      async function api(path, opts = {}) {
+        const res = await fetch(path, { ...opts, headers: { ...headers, ...(opts.headers || {}) } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      }
+
+      async function load() {
+        const q = new URLSearchParams(filter);
+        data = await api('/api/overview?' + q.toString());
+        render();
+      }
+
+      function computeNiceYAxis(rawMax, divisions = 4) {
+        if (!Number.isFinite(rawMax) || rawMax <= 0) {
+          return { max: divisions, ticks: Array.from({ length: divisions + 1 }, (_, i) => i) };
+        }
+        const rawStep = rawMax / divisions;
+        const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+        const norm = rawStep / mag;
+        const niceNorm = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(n => n >= norm) || 10;
+        const step = niceNorm * mag;
+        const max = step * divisions;
+        const ticks = Array.from({ length: divisions + 1 }, (_, i) => Number((step * i).toPrecision(6)));
+        return { max, ticks };
+      }
+
+      function fmtAxisTick(val, mode) {
+        if (val === 0) return '0';
+        if (mode === 'cost') {
+          if (val >= 10) return '$' + (Number.isInteger(val) ? val : val.toFixed(1));
+          if (val >= 1) return '$' + Number(val.toFixed(2));
+          return '$' + Number(val.toFixed(3));
+        }
+        if (mode === 'requests') return String(Math.round(val));
+        if (val >= 1e9) return Number((val / 1e9).toFixed(2)) + 'B';
+        if (val >= 1e6) return Number((val / 1e6).toFixed(2)) + 'M';
+        if (val >= 1e3) return Number((val / 1e3).toFixed(1)) + 'k';
+        return String(Math.round(val));
+      }
+
+      function renderTrendSvg(series) {
+        if (!series?.length) return '<div class="empty">当前时间范围暂无趋势数据</div>';
+        const granularity = series[0]?.granularity || 'day';
+        const isHour = granularity === 'hour';
+        const w = 820, h = 236, padL = 58, padR = 20, padT = 18, padB = 30;
+        const plotW = w - padL - padR, plotH = h - padT - padB;
+
+        const values = series.map(d =>
+          trendMetric === 'cost' ? d.costUsd : trendMetric === 'requests' ? d.requests : (d.inputTokens + d.cacheReadTokens + d.outputTokens)
+        );
+        const rawMax = Math.max(0, ...values);
+        const divisions = trendMetric === 'requests' && rawMax <= 4 ? Math.max(2, Math.ceil(rawMax || 2)) : 4;
+        const axis = computeNiceYAxis(rawMax || 1, divisions);
+        const yMax = axis.max;
+
+        const step = plotW / series.length;
+        const barW = Math.max(6, Math.min(28, step * 0.62));
+
+        const gridLines = axis.ticks.map((tickVal, idx) => {
+          const y = padT + plotH - (tickVal / yMax) * plotH;
+          const isZero = idx === 0;
+          return `
+            <line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="currentColor" stroke-width="1" opacity="${isZero ? '0.20' : '0.10'}"/>
+            <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="currentColor" opacity="0.65">${esc(fmtAxisTick(tickVal, trendMetric))}</text>
+          `;
+        }).join('');
+
+        // Clean X-axis tick indices (first, evenly spaced intermediates, last)
+        const tickSet = new Set([0, series.length - 1]);
+        const targetXTicks = isHour ? 6 : Math.min(series.length - 1, 5);
+        if (series.length > 2) {
+          for (let k = 1; k < targetXTicks; k += 1) {
+            tickSet.add(Math.round((k * (series.length - 1)) / targetXTicks));
+          }
+        }
+
+        const bars = series.map((d, i) => {
+          const x = padL + i * step + (step - barW) / 2;
+          const dt = new Date(d.bucketMs);
+          const xLabel = isHour
+            ? `${String(dt.getHours()).padStart(2, '0')}h`
+            : `${dt.getMonth() + 1}/${dt.getDate()}`;
+          const tipDate = isHour
+            ? `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:00`
+            : `${dt.getMonth() + 1}/${dt.getDate()}`;
+          const tip = `${tipDate} | 请求 ${d.requests} | 输入 ${fmtInt(d.inputTokens)} | 缓存 ${fmtInt(d.cacheReadTokens)} | 输出 ${fmtInt(d.outputTokens)} | 费用 ${fmtUsd(d.costUsd)} | 均速 ${fmtSpeed(d.avgSpeed)}`;
+
+          let barShapes = '';
+          if (trendMetric === 'tokens') {
+            const tot = d.inputTokens + d.cacheReadTokens + d.outputTokens;
+            if (tot > 0) {
+              const hIn = (d.inputTokens / yMax) * plotH;
+              const hCache = (d.cacheReadTokens / yMax) * plotH;
+              const hOut = (d.outputTokens / yMax) * plotH;
+              const yOut = padT + plotH - hOut;
+              const yCache = yOut - hCache;
+              const yIn = yCache - hIn;
+              barShapes = `
+                <rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, hIn).toFixed(1)}" fill="#3b82f6" rx="2"/>
+                <rect x="${x.toFixed(1)}" y="${yCache.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, hCache).toFixed(1)}" fill="#10b981" rx="2"/>
+                <rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, hOut).toFixed(1)}" fill="#f59e0b" rx="2"/>
+              `;
+            }
+          } else {
+            const val = trendMetric === 'cost' ? d.costUsd : d.requests;
+            if (val > 0) {
+              const bh = Math.max(2, (val / yMax) * plotH);
+              const by = padT + plotH - bh;
+              const fill = trendMetric === 'cost' ? '#f97316' : '#38bdf8';
+              barShapes = `<rect x="${x.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${fill}" rx="3"/>`;
+            }
+          }
+
+          const anchor = i === 0 ? 'start' : i === series.length - 1 ? 'end' : 'middle';
+          const textX = i === 0 ? padL : i === series.length - 1 ? w - padR : x + barW / 2;
+          return `
+            <g>
+              <title>${esc(tip)}</title>
+              ${barShapes}
+              ${tickSet.has(i) ? `<text x="${textX.toFixed(1)}" y="${h - 8}" text-anchor="${anchor}" font-size="10.5" fill="currentColor" opacity="0.65">${esc(xLabel)}</text>` : ''}
+            </g>
+          `;
+        }).join('');
+
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+            <div class="legend" style="margin-bottom:0;">
+              ${trendMetric === 'tokens'
+                ? '<span><i style="background:#3b82f6"></i>未缓存输入</span><span><i style="background:#10b981"></i>缓存读取</span><span><i style="background:#f59e0b"></i>输出 Tokens</span>'
+                : trendMetric === 'cost'
+                  ? '<span><i style="background:#f97316"></i>API 估算费用 (USD)</span>'
+                  : '<span><i style="background:#38bdf8"></i>模型请求次数</span>'}
+            </div>
+            <div class="seg">
+              <button type="button" data-trend-metric="tokens" class="${trendMetric === 'tokens' ? 'active' : ''}">Tokens</button>
+              <button type="button" data-trend-metric="cost" class="${trendMetric === 'cost' ? 'active' : ''}">费用</button>
+              <button type="button" data-trend-metric="requests" class="${trendMetric === 'requests' ? 'active' : ''}">请求数</button>
+            </div>
+          </div>
+          <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" style="display:block;">
+            ${gridLines}
+            ${bars}
+          </svg>
+        `;
+      }
+
+      function render() {
+        const root = document.getElementById('app');
+        if (!data) return;
+        const s = data.summary;
+        const peak = s.peakSpeed.peakCall;
+        const cdp = data.status?.cdp || {};
+        const cfg = data.settings || {};
+
+        const cdpBadge = cdp.connected
+          ? `<span class="badge ok">底部胶囊已挂载 (${cdp.windows} 窗口)</span>`
+          : cdp.enabled
+            ? '<span class="badge warn">底部胶囊未连接（需 --remote-debugging-port=9222）</span>'
+            : '';
+
+        let tabHtml = '';
+        if (activeTab === 'models') {
+          tabHtml = data.byModel.length ? `
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>模型</th><th>请求次数</th><th>总 Tokens</th><th>未缓存输入</th><th>缓存读取</th><th>输出</th><th>缓存命中</th><th>费用 (API)</th><th>平均首字</th><th>平均速度</th><th>峰值速度</th></tr>
+                </thead>
+                <tbody>
+                  ${data.byModel.map(r => `
+                    <tr>
+                      <td><strong>${esc(r.model)}</strong>${r.pricingSource === 'unpriced' ? '<span class="badge warn">未定价</span>' : ''}</td>
+                      <td>${r.requests}</td>
+                      <td>${fmtInt(r.totalTokens)}</td>
+                      <td>${fmtInt(r.inputTokens)}</td>
+                      <td>${fmtInt(r.cacheReadTokens)}</td>
+                      <td>${fmtInt(r.outputTokens)}</td>
+                      <td>${fmtPct(r.cacheHitRate)}</td>
+                      <td>${fmtUsd(r.costUsd)}</td>
+                      <td>${fmtSec(r.avgTtftSec)}</td>
+                      <td>${fmtSpeed(r.avgSpeed)}</td>
+                      <td>${fmtSpeed(r.peakSpeed)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : '<div class="empty">当前筛选条件下暂无模型请求记录</div>';
+        } else if (activeTab === 'trends') {
+          tabHtml = renderTrendSvg(data.timeSeries);
+        } else if (activeTab === 'calls') {
+          tabHtml = data.recentCalls.length ? `
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+              <span class="muted">共 ${data.totalMatchedCalls} 条请求（当前显示前 ${data.recentCalls.length} 条）</span>
+              <div style="display:flex;gap:6px;">
+                <select id="sortSel">
+                  <option value="time_desc" ${filter.sort === 'time_desc' ? 'selected' : ''}>按时间最新</option>
+                  <option value="speed_desc" ${filter.sort === 'speed_desc' ? 'selected' : ''}>按速度最高</option>
+                  <option value="ttft_desc" ${filter.sort === 'ttft_desc' ? 'selected' : ''}>按首字最慢</option>
+                  <option value="cost_desc" ${filter.sort === 'cost_desc' ? 'selected' : ''}>按费用最高</option>
+                  <option value="tokens_desc" ${filter.sort === 'tokens_desc' ? 'selected' : ''}>按 Tokens 最多</option>
+                </select>
+                <a class="btn" href="/api/export?format=csv&conversationScope=${encodeURIComponent(filter.conversationScope)}&range=${encodeURIComponent(filter.range)}&scope=${encodeURIComponent(filter.scope)}&model=${encodeURIComponent(filter.model)}${token ? '&token=' + encodeURIComponent(token) : ''}" target="_blank">导出 CSV</a>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>时间</th><th>会话</th><th>模型</th><th>输入 / 缓存 / 输出</th><th>缓存命中</th><th>费用</th><th>首字</th><th>流式耗时</th><th>速度</th></tr></thead>
+                <tbody>
+                  ${data.recentCalls.map(c => {
+                    const key = `${c.cascadeId}:${c.callIndex}`;
+                    return `
+                      <tr class="${highlightKey === key ? 'hi-row' : ''}">
+                        <td>${esc(fmtTime(c.timestampMs))}</td>
+                        <td title="${esc(c.cascadeId)}">${esc((c.conversationTitle || c.cascadeId).slice(0, 26))}${c.isSubagent ? '<span class="badge">子</span>' : ''}</td>
+                        <td>${esc(c.modelDisplay)}</td>
+                        <td>${fmtInt(c.inputTokens)} / ${fmtInt(c.cacheReadTokens)} / ${fmtInt(c.outputTokens)}</td>
+                        <td>${fmtPct(c.cacheHitRate)}</td>
+                        <td>${fmtUsd(c.costUsd)}</td>
+                        <td>${fmtSec(c.ttftSec)}</td>
+                        <td>${fmtSec(c.streamSec)}</td>
+                        <td>${fmtSpeed(c.speed)}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : '<div class="empty">当前筛选条件下暂无请求明细</div>';
+        } else {
+          const entries = data.pricing?.entries || [];
+          const archived = data.pricing?.archivedEntries || [];
+          const diff = data.pricing?.diff || {};
+          const newUnpriced = diff.newUnpricedLive || [];
+          const unpricedHist = data.pricing?.unpricedObserved || [];
+          const renderPriceRows = list => list.map(e => `
+            <tr data-model-row="${esc(e.id)}" data-model-label="${esc(e.label)}" data-model-patterns="${esc((e.patterns || []).join(', '))}">
+              <td>
+                <strong>${esc(e.label)}</strong>
+                <div class="muted">${esc(e.id)}</div>
+              </td>
+              <td><input class="rate-inp" data-field="inputPer1M" type="number" step="0.001" min="0" value="${e.inputPer1M}"/></td>
+              <td><input class="rate-inp" data-field="cacheReadPer1M" type="number" step="0.001" min="0" value="${e.cacheReadPer1M}"/></td>
+              <td><input class="rate-inp" data-field="cacheWritePer1M" type="number" step="0.001" min="0" value="${e.cacheWritePer1M || 0}"/></td>
+              <td><input class="rate-inp" data-field="outputPer1M" type="number" step="0.001" min="0" value="${e.outputPer1M}"/></td>
+              <td>
+                ${e.source === 'unpriced'
+                  ? '<span class="badge warn">待填价</span>'
+                  : e.hasOverride
+                    ? '<span class="badge ok">已自定义</span>'
+                    : '<span class="badge">官方价</span>'}
+              </td>
+              <td>
+                <div class="action-row">
+                  <button type="button" class="btn primary" style="padding:3px 8px;font-size:11px;" data-save-row="${esc(e.id)}">保存</button>
+                  ${e.isBuiltin && e.hasOverride ? `<button type="button" class="link-btn" data-reset-price="${esc(e.id)}">还原</button>` : ''}
+                </div>
+              </td>
+            </tr>
+          `).join('');
+
+          tabHtml = `
+            ${newUnpriced.length ? `<div class="banner" style="margin-bottom:10px;border-color:rgba(245,158,11,0.45);">
+              <span>检测到 AGY 新增 ${newUnpriced.length} 个未定价模型：${newUnpriced.map(m => `<code>${esc(m.label)}</code>`).join(' ')}，请直接在下表填写单价并点击保存。</span>
+            </div>` : ''}
+            ${unpricedHist.length ? `<div class="banner" style="margin-bottom:10px;border-color:rgba(245,158,11,0.45);">
+              <span>历史账本中存在 ${unpricedHist.length} 个未定价的已下架模型：${unpricedHist.map(u => `<code>${esc(u.model)}</code>`).join(' ')}，可在下方“历史已下架模型”中补充单价。</span>
+            </div>` : ''}
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <span class="muted">
+                列表自动同步自 AGY（${data.pricing?.liveSynced ? `实时同步 · ${fmtTime(data.pricing.liveModelsSyncMs)}` : '离线使用内置默认'}）· 单位 USD / 1M tokens · 同步永不覆盖你的改价
+              </span>
+              <div class="action-row">
+                <button type="button" class="btn" id="refreshModelsBtn">刷新 AGY 模型列表</button>
+                <button type="button" class="btn" id="resetAllModelsBtn">还原全部默认单价</button>
+              </div>
+            </div>
+            <div class="table-wrap" style="margin-bottom:10px;">
+              <table>
+                <thead><tr><th>当前 AGY 可用模型</th><th>输入 $/1M</th><th>缓存读 $/1M</th><th>缓存写 $/1M</th><th>输出 $/1M</th><th>状态</th><th>操作</th></tr></thead>
+                <tbody>${renderPriceRows(entries)}</tbody>
+              </table>
+            </div>
+            ${archived.length ? `
+              <details class="archived-box" ${unpricedHist.length ? 'open' : ''}>
+                <summary>历史已下架模型（${archived.length} 个 · 保留单价确保历史费用准确）</summary>
+                <div class="table-wrap" style="margin-top:8px;">
+                  <table>
+                    <thead><tr><th>历史模型</th><th>输入 $/1M</th><th>缓存读 $/1M</th><th>缓存写 $/1M</th><th>输出 $/1M</th><th>状态</th><th>操作</th></tr></thead>
+                    <tbody>${renderPriceRows(archived)}</tbody>
+                  </table>
+                </div>
+              </details>
+            ` : ''}
+            <form id="cfgForm" style="margin-top:12px;">
+              <div class="cfg-grid">
+                <label><span><input type="checkbox" name="filterShortBursts" ${cfg.filterShortBursts !== false ? 'checked' : ''}/> 过滤极短工具调用突发样本</span></label>
+                <label><span><input type="checkbox" name="capsuleEnabled" ${cfg.capsuleEnabled === true ? 'checked' : ''}/> 启用实验性底部胶囊（需开启调试端口）</span></label>
+                <label>最小流式时长（秒）<input name="minStreamSec" type="number" step="0.1" min="0.05" value="${esc(cfg.minStreamSec ?? 1)}"/></label>
+                <label>峰值最小输出（tokens）<input name="minPeakOutputTokens" type="number" min="1" value="${esc(cfg.minPeakOutputTokens ?? 50)}"/></label>
+              </div>
+              <button type="submit" class="btn primary">保存口径设置</button>
+            </form>
+          `;
+        }
+
+        root.innerHTML = `
+          <div class="topbar">
+            <div class="brand">
+              <span class="dot ${data.status?.collectorMode === 'transcript_fallback' ? 'warn' : ''}"></span>
+              <span>AGY Request Stats</span>
+              ${cdpBadge}
+            </div>
+            <div class="controls">
+              <div class="seg" title="会话范围（与右侧时间范围正交组合）">
+                <button type="button" data-conv-scope="current" class="${filter.conversationScope === 'current' ? 'active' : ''}" title="${esc(data.activeConversation?.title || '当前活跃会话')}">当前会话</button>
+                <button type="button" data-conv-scope="all" class="${filter.conversationScope === 'all' ? 'active' : ''}">全部会话</button>
+              </div>
+              <div class="seg" title="时间范围（作用于左侧选定的会话范围）">
+                ${[['today', '今日'], ['24h', '24h'], ['7d', '7天'], ['30d', '30天'], ['all', '全部']].map(([k, lbl]) => `
+                  <button type="button" data-range="${k}" class="${filter.range === k ? 'active' : ''}">${lbl}</button>
+                `).join('')}
+              </div>
+              <select id="scopeSel">
+                <option value="all" ${filter.scope === 'all' ? 'selected' : ''}>全部代理</option>
+                <option value="main" ${filter.scope === 'main' ? 'selected' : ''}>仅主会话</option>
+                <option value="subagent" ${filter.scope === 'subagent' ? 'selected' : ''}>仅子智能体</option>
+              </select>
+              <select id="modelSel">
+                <option value="all">全部模型</option>
+                ${(data.models || []).map(m => `<option value="${esc(m)}" ${filter.model === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+              </select>
+              <button type="button" class="btn" id="syncBtn">同步</button>
+            </div>
+          </div>
+
+          <div class="banner">
+            <span>当前视图：<strong>${filter.conversationScope === 'current' ? '当前会话' : '全部会话'}</strong> · <strong>${({ today: '今日', '24h': '近 24 小时', '7d': '近 7 天', '30d': '近 30 天', all: '全部时间' })[filter.range] || filter.range}</strong>${filter.conversationScope === 'current' && data.activeConversation?.title ? `（${esc(data.activeConversation.title.slice(0, 28))}）` : ''} · 数据源 <code>${esc(data.status?.collectorMode || 'idle')}</code> · 账本共 <strong>${data.status?.totalCalls ?? 0}</strong> 次 / <strong>${data.status?.totalConversations ?? 0}</strong> 会话 · 同步：${fmtTime(data.status?.lastSyncMs)}</span>
+            ${!cdp.connected && cdp.enabled ? '<span>启用输入框底部胶囊：给 Antigravity 快捷方式添加 <code>--remote-debugging-port=9222</code></span>' : ''}
+          </div>
+
+          <div class="kpis">
+            <div class="kpi">
+              <div class="kpi-lbl">请求次数</div>
+              <div class="kpi-val">${s.requests.total}</div>
+              <div class="kpi-sub">主会话 ${s.requests.main} · 子智能体 ${s.requests.subagent}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-lbl">总 Tokens</div>
+              <div class="kpi-val">${fmtInt(s.tokens.total)}</div>
+              <div class="kpi-sub">输入 ${fmtInt(s.tokens.input)} · 缓存 ${fmtInt(s.tokens.cacheRead)} · 输出 ${fmtInt(s.tokens.output)}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-lbl">缓存命中</div>
+              <div class="kpi-val">${fmtPct(s.cache.hitRate)}</div>
+              <div class="kpi-sub">命中 ${fmtInt(s.cache.readTokens)} · 节省 ${fmtUsd(s.cache.savingsUsd)}</div>
+            </div>
+            <div class="kpi ${s.cost.unpricedRequests ? 'clickable' : ''}" id="costCard">
+              <div class="kpi-lbl">费用（API 计费）${s.cost.unpricedRequests ? '<span class="badge warn">含未定价</span>' : ''}</div>
+              <div class="kpi-val">${fmtUsd(s.cost.totalUsd)}</div>
+              <div class="kpi-sub">输入 ${fmtUsd(s.cost.inputUsd + s.cost.cacheReadUsd)} · 输出 ${fmtUsd(s.cost.outputUsd)}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-lbl">平均首字 (TTFT)</div>
+              <div class="kpi-val">${fmtSec(s.ttft.avgSec)}</div>
+              <div class="kpi-sub">P50 ${fmtSec(s.ttft.p50Sec)} · P95 ${fmtSec(s.ttft.p95Sec)}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-lbl">平均速度</div>
+              <div class="kpi-val">${fmtSpeed(s.speed.avgTokPerSec)}</div>
+              <div class="kpi-sub">Token 加权 · ${s.speed.sampleCount} 个样本</div>
+            </div>
+            <div class="kpi ${peak ? 'clickable' : ''}" id="peakCard" title="${peak ? '点击定位到产生峰值速度的那次请求' : ''}">
+              <div class="kpi-lbl"><span>峰值速度 ${peak ? '↗' : ''}</span><span class="muted">P95 ${fmtSpeed(s.peakSpeed.p95TokPerSec)}</span></div>
+              <div class="kpi-val">${fmtSpeed(s.peakSpeed.tokPerSec)}</div>
+              <div class="kpi-sub">${peak ? `${esc(peak.modelDisplay)} · ${fmtInt(peak.outputTokens)} tok / ${fmtSec(peak.streamSec)}` : '暂无满足阈值的流式请求'}</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="tabs">
+              ${[['models', '按模型对比'], ['trends', '趋势图表'], ['calls', '请求明细流'], ['settings', 'API 定价与兼容设置']].map(([k, lbl]) => `
+                <button type="button" data-tab="${k}" class="${activeTab === k ? 'active' : ''}">${lbl}</button>
+              `).join('')}
+            </div>
+            <div class="panel-body">${tabHtml}</div>
+          </div>
+        `;
+
+        root.querySelectorAll('[data-conv-scope]').forEach(b => b.addEventListener('click', () => { filter.conversationScope = b.dataset.convScope; load(); }));
+        root.querySelectorAll('[data-range]').forEach(b => b.addEventListener('click', () => { filter.range = b.dataset.range; load(); }));
+        root.querySelector('#scopeSel')?.addEventListener('change', e => { filter.scope = e.target.value; load(); });
+        root.querySelector('#modelSel')?.addEventListener('change', e => { filter.model = e.target.value; load(); });
+        root.querySelector('#sortSel')?.addEventListener('change', e => { filter.sort = e.target.value; load(); });
+        root.querySelector('#syncBtn')?.addEventListener('click', async () => { await api('/api/sync', { method: 'POST' }); await load(); });
+        root.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { activeTab = b.dataset.tab; render(); }));
+        root.querySelectorAll('[data-trend-metric]').forEach(b => b.addEventListener('click', () => { trendMetric = b.dataset.trendMetric; render(); }));
+        root.querySelector('#costCard')?.addEventListener('click', () => { if (s.cost.unpricedRequests) { activeTab = 'settings'; render(); } });
+        root.querySelector('#peakCard')?.addEventListener('click', () => {
+          if (!peak) return;
+          highlightKey = `${peak.cascadeId}:${peak.callIndex}`;
+          activeTab = 'calls';
+          filter.sort = 'speed_desc';
+          load();
+        });
+        root.querySelectorAll('[data-save-row]').forEach(btn => btn.addEventListener('click', async () => {
+          const id = btn.dataset.saveRow;
+          const tr = btn.closest('tr');
+          if (!tr) return;
+          const getVal = field => Number(tr.querySelector(`[data-field="${field}"]`)?.value || 0);
+          await api('/api/pricing', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              modelKey: id,
+              label: tr.dataset.modelLabel || id,
+              patterns: tr.dataset.modelPatterns || '',
+              inputPer1M: getVal('inputPer1M'),
+              cacheReadPer1M: getVal('cacheReadPer1M'),
+              cacheWritePer1M: getVal('cacheWritePer1M'),
+              outputPer1M: getVal('outputPer1M'),
+            }),
+          });
+          await load();
+        }));
+        root.querySelector('#refreshModelsBtn')?.addEventListener('click', async () => {
+          await api('/api/models/refresh', { method: 'POST' });
+          await load();
+        });
+        root.querySelector('#resetAllModelsBtn')?.addEventListener('click', async () => {
+          await api('/api/pricing', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'reset_all' }),
+          });
+          await load();
+        });
+        root.querySelectorAll('[data-reset-price]').forEach(btn => btn.addEventListener('click', async () => {
+          await api('/api/pricing', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ modelKey: btn.dataset.resetPrice, reset: true }),
+          });
+          await load();
+        }));
+        root.querySelector('#cfgForm')?.addEventListener('submit', async e => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          await api('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              filterShortBursts: fd.get('filterShortBursts') === 'on',
+              capsuleEnabled: fd.get('capsuleEnabled') === 'on',
+              minStreamSec: Number(fd.get('minStreamSec')),
+              minPeakOutputTokens: Number(fd.get('minPeakOutputTokens')),
+            }),
+          });
+          await load();
+        });
+      }
+
+      load().catch(err => { document.getElementById('app').textContent = '加载失败：' + err.message; });
+      setInterval(() => { load().catch(() => {}); }, 5000);
+    })();
+  </script>
+</body>
+</html>

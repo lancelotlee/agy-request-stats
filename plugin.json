@@ -1,0 +1,12 @@
+{
+  "name": "agy-request-stats",
+  "displayName": "AGY Request Stats",
+  "description": "Local Antigravity model request analytics with composer bottom capsule, side-pane dashboard, and read-only MCP query tools: requests, tokens, cache hit rate, API cost, avg TTFT, avg speed, and peak speed.",
+  "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开模型请求统计面板",
+    "统计今天各模型的请求次数、缓存命中率与 API 估算费用",
+    "对比最近 7 天不同模型的平均首字延迟、平均速度与峰值速度"
+  ]
+}

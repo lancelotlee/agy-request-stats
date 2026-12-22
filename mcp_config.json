@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "agy-request-stats": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/mcp/server.mjs"],
+      "env": {
+        "AGY_STATS_DATA_DIR": "${PLUGIN_DATA}",
+        "AGY_STATS_PLUGIN_ROOT": "${PLUGIN_ROOT}"
+      }
+    }
+  }
+}

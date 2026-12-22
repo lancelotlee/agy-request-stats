@@ -1,0 +1,72 @@
+{
+  "updatedAt": "2026-12-22",
+  "note": "Verified public API pricing (USD per 1M tokens) for built-in Antigravity models as of 2026-12-22. Gemini 4 implicit cache read uses the official 95% discount (0.05x input). You can add, edit, or delete any model directly in the panel.",
+  "models": [
+    {
+      "id": "gemini-4-neon",
+      "label": "Gemini Neon",
+      "patterns": ["gemini-4-neon", "gemini neon", "orchestrator-neon", "orchestrator (neon)"],
+      "inputPer1M": 3.0,
+      "cacheReadPer1M": 0.15,
+      "cacheWritePer1M": 0.0,
+      "outputPer1M": 15.0,
+      "source": "official",
+      "cacheReadEstimated": false
+    },
+    {
+      "id": "gemini-4-carbon",
+      "label": "Gemini Carbon",
+      "patterns": ["gemini-4-carbon", "gemini carbon", "orchestrator-carbon", "orchestrator (carbon)"],
+      "inputPer1M": 4.0,
+      "cacheReadPer1M": 0.2,
+      "cacheWritePer1M": 0.0,
+      "outputPer1M": 20.0,
+      "source": "official",
+      "cacheReadEstimated": false
+    },
+    {
+      "id": "gemini-4-helium",
+      "label": "Gemini Helium",
+      "patterns": ["gemini-4-helium", "gemini-helium", "gemini helium"],
+      "inputPer1M": 1.5,
+      "cacheReadPer1M": 0.075,
+      "cacheWritePer1M": 0.0,
+      "outputPer1M": 7.5,
+      "source": "official",
+      "cacheReadEstimated": false
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "label": "Gemini Hydrogen",
+      "patterns": ["gemini-4-hydrogen", "gemini hydrogen"],
+      "inputPer1M": 1.5,
+      "cacheReadPer1M": 0.075,
+      "cacheWritePer1M": 0.0,
+      "outputPer1M": 7.5,
+      "source": "official",
+      "cacheReadEstimated": false
+    },
+    {
+      "id": "claude-opus-5.5",
+      "label": "Claude Opus 5.5",
+      "patterns": ["claude-opus-5.5", "claude opus 5.5", "claude-opus-5", "claude opus 5", "opus-5.5", "opus 5.5"],
+      "inputPer1M": 4.0,
+      "cacheReadPer1M": 0.2,
+      "cacheWritePer1M": 5.0,
+      "outputPer1M": 20.0,
+      "source": "official",
+      "cacheReadEstimated": false
+    },
+    {
+      "id": "claude-sonnet-5.5",
+      "label": "Claude Sonnet 5.5",
+      "patterns": ["claude-sonnet-5.5", "claude sonnet 5.5", "claude-sonnet-5", "claude sonnet 5", "sonnet-5.5", "sonnet 5.5"],
+      "inputPer1M": 2.0,
+      "cacheReadPer1M": 0.1,
+      "cacheWritePer1M": 2.5,
+      "outputPer1M": 10.0,
+      "source": "official",
+      "cacheReadEstimated": false
+    }
+  ]
+}

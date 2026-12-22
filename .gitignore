@@ -1,0 +1,23 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Node / Temp
+node_modules/
+npm-debug.log*
+*.log
+*.tmp
+
+# Local runtime state & SQLite artifacts (never commit user telemetry)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+pricing-overrides.json
+settings.json
