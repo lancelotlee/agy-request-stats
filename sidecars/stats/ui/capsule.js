@@ -291,15 +291,45 @@
     }
   }
 
+  function getLocalDayKey(ms) {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  }
+
+  function fmtMonthDay(ms) {
+    const d = new Date(ms);
+    return `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
   function renderTrendSvg(series, dark) {
     if (!series || !series.length) {
       return '<div class="empty">当前时间范围暂无趋势样本</div>';
     }
+    const granularity = series[0]?.granularity || 'day';
+    const isHour = granularity === 'hour';
+    const dayBoundaries = [];
+    if (isHour && series.length > 1) {
+      let prevKey = getLocalDayKey(series[0].bucketMs);
+      for (let i = 1; i < series.length; i += 1) {
+        const curKey = getLocalDayKey(series[i].bucketMs);
+        if (curKey !== prevKey) {
+          dayBoundaries.push({
+            index: i,
+            prevDate: fmtMonthDay(series[i - 1].bucketMs),
+            nextDate: fmtMonthDay(series[i].bucketMs),
+          });
+          prevKey = curKey;
+        }
+      }
+    }
+    const hasDaySplit = dayBoundaries.length > 0;
+    const boundarySet = new Set(dayBoundaries.map(b => b.index));
+
     const w = 460;
-    const h = 148;
+    const h = hasDaySplit ? 158 : 148;
     const padL = 38;
-    const padR = 12;
-    const padT = 14;
+    const padR = hasDaySplit ? 26 : 12;
+    const padT = hasDaySplit ? 24 : 14;
     const padB = 24;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
@@ -307,6 +337,47 @@
     const barGap = 4;
     const barW = Math.max(6, Math.min(28, (plotW / series.length) - barGap));
     const step = plotW / series.length;
+    const mutedColor = dark ? '#94a3b8' : '#64748b';
+    const dateColor = dark ? '#cbd5e1' : '#334155';
+
+    const labelW = isHour ? 22 : 28;
+    const getTickSpan = idx => {
+      const cx = idx === 0 ? padL : idx === series.length - 1 ? w - padR : padL + (idx + 0.5) * step;
+      if (idx === 0) return { left: cx, right: cx + labelW };
+      if (idx === series.length - 1) return { left: cx - labelW, right: cx };
+      return { left: cx - labelW / 2, right: cx + labelW / 2 };
+    };
+    const tickSet = new Set([0, series.length - 1]);
+    const tryAddTick = (idx, minGap) => {
+      if (tickSet.has(idx)) return true;
+      const span = getTickSpan(idx);
+      for (const existing of tickSet) {
+        const ex = getTickSpan(existing);
+        if (!(span.right + minGap <= ex.left || ex.right + minGap <= span.left)) return false;
+      }
+      tickSet.add(idx);
+      return true;
+    };
+    for (const b of dayBoundaries) {
+      tryAddTick(b.index, 4);
+    }
+    const targetXTicks = isHour ? 6 : Math.min(series.length - 1, 5);
+    if (series.length > 2) {
+      for (let k = 1; k < targetXTicks; k += 1) {
+        tryAddTick(Math.round((k * (series.length - 1)) / targetXTicks), 10);
+      }
+    }
+
+    const daySplitMarks = dayBoundaries.map((b, bIdx) => {
+      const bx = padL + b.index * step;
+      return `
+        <g class="day-boundary">
+          <line x1="${bx.toFixed(1)}" y1="5" x2="${bx.toFixed(1)}" y2="${(padT + plotH).toFixed(1)}" stroke="${mutedColor}" stroke-width="1" stroke-dasharray="3 3" opacity="0.45"/>
+          ${bIdx === 0 ? `<text x="${(bx - 5).toFixed(1)}" y="13" text-anchor="end" font-size="9" font-weight="600" fill="${dateColor}">${esc(b.prevDate)}</text>` : ''}
+          <text x="${(bx + 5).toFixed(1)}" y="13" text-anchor="start" font-size="9" font-weight="600" fill="${dateColor}">${esc(b.nextDate)}</text>
+        </g>
+      `;
+    }).join('');
 
     const bars = series.map((d, idx) => {
       const x = padL + idx * step + (step - barW) / 2;
@@ -317,15 +388,22 @@
       const yCache = yOut - hCache;
       const yIn = yCache - hIn;
       const label = new Date(d.bucketMs);
-      const tick = `${label.getMonth() + 1}/${label.getDate()} ${String(label.getHours()).padStart(2, '0')}h`;
-      const showLabel = series.length <= 8 || idx % Math.ceil(series.length / 6) === 0 || idx === series.length - 1;
+      const xLabel = isHour
+        ? `${String(label.getHours()).padStart(2, '0')}h`
+        : `${label.getMonth() + 1}/${label.getDate()}`;
+      const tipDate = isHour
+        ? `${label.getMonth() + 1}/${label.getDate()} ${String(label.getHours()).padStart(2, '0')}:00`
+        : `${label.getMonth() + 1}/${label.getDate()}`;
+      const anchor = idx === 0 ? 'start' : idx === series.length - 1 ? 'end' : 'middle';
+      const textX = idx === 0 ? padL : idx === series.length - 1 ? w - padR : x + barW / 2;
+      const isMidnightTick = boundarySet.has(idx);
       return `
         <g>
-          <title>${esc(tick)} | 请求 ${d.requests} | 输入 ${fmtInt(d.inputTokens)} | 缓存 ${fmtInt(d.cacheReadTokens)} | 输出 ${fmtInt(d.outputTokens)} | 费用 ${fmtUsd(d.costUsd)} | 均速 ${fmtSpeed(d.avgSpeed)}</title>
+          <title>${esc(tipDate)} | 请求 ${d.requests} | 输入 ${fmtInt(d.inputTokens)} | 缓存 ${fmtInt(d.cacheReadTokens)} | 输出 ${fmtInt(d.outputTokens)} | 费用 ${fmtUsd(d.costUsd)} | 均速 ${fmtSpeed(d.avgSpeed)}</title>
           <rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW.toFixed(1)}" height="${hIn.toFixed(1)}" fill="#3b82f6" rx="1"/>
           <rect x="${x.toFixed(1)}" y="${yCache.toFixed(1)}" width="${barW.toFixed(1)}" height="${hCache.toFixed(1)}" fill="#10b981" rx="1"/>
           <rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW.toFixed(1)}" height="${hOut.toFixed(1)}" fill="#f59e0b" rx="1"/>
-          ${showLabel ? `<text x="${(x + barW / 2).toFixed(1)}" y="${h - 6}" text-anchor="middle" font-size="9" fill="${dark ? '#94a3b8' : '#64748b'}">${esc(tick.slice(0, 8))}</text>` : ''}
+          ${tickSet.has(idx) ? `<text x="${textX.toFixed(1)}" y="${h - 6}" text-anchor="${anchor}" font-size="9" ${isMidnightTick ? `font-weight="600" fill="${dateColor}"` : `fill="${mutedColor}"`}>${esc(xLabel)}</text>` : ''}
         </g>
       `;
     }).join('');
@@ -338,8 +416,9 @@
       </div>
       <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" style="display:block;">
         <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="${dark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)'}"/>
-        <text x="${padL - 4}" y="${padT + 8}" text-anchor="end" font-size="9" fill="${dark ? '#94a3b8' : '#64748b'}">${esc(fmtInt(maxTok))}</text>
-        <text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" font-size="9" fill="${dark ? '#94a3b8' : '#64748b'}">0</text>
+        <text x="${padL - 4}" y="${padT + 8}" text-anchor="end" font-size="9" fill="${mutedColor}">${esc(fmtInt(maxTok))}</text>
+        <text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" font-size="9" fill="${mutedColor}">0</text>
+        ${daySplitMarks}
         ${bars}
       </svg>
     `;

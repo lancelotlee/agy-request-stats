@@ -1,7 +1,34 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { callsToCsv, computeByModel, computeSummary, computeTimeSeries, enrichCallRecord } from '../lib/metrics.mjs';
 import { PricingEngine } from '../lib/pricing.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const INDEX_HTML_PATH = join(HERE, '..', 'ui', 'index.html');
+
+function loadIndexTrendRenderer() {
+  const html = readFileSync(INDEX_HTML_PATH, 'utf8');
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'index.html should contain an inline script');
+  const exposedScript = scriptMatch[1].replace(
+    'load().catch(',
+    'globalThis.__renderTrendSvg = renderTrendSvg; return; load().catch(',
+  );
+  const ctx = {
+    location: { search: '' },
+    URLSearchParams,
+    document: { getElementById: () => ({}) },
+    fetch: async () => ({ ok: true, json: async () => ({}) }),
+    setInterval: () => 0,
+  };
+  vm.runInNewContext(exposedScript, ctx);
+  assert.equal(typeof ctx.__renderTrendSvg, 'function');
+  return ctx.__renderTrendSvg;
+}
 
 test('computeSummary calculates all 7 dimensions accurately and filters short burst spikes', () => {
   const pricing = new PricingEngine();
@@ -103,6 +130,53 @@ test('computeTimeSeries aligns to local hours/days and backfills continuous time
   assert.equal(weekSeries[0].granularity, 'day');
   assert.equal(new Date(weekSeries[6].bucketMs).getHours(), 0);
   assert.equal(weekSeries[6].requests, 1);
+});
+
+test('24h trend chart marks dates before and after midnight without affecting single-day or daily charts', () => {
+  const pricing = new PricingEngine();
+  const renderTrendSvg = loadIndexTrendRenderer();
+
+  // Mid-day cross-midnight window: 12/22 11:00 -> 12/23 10:00
+  const midDayNow = new Date(2026, 11, 23, 10, 30, 0).getTime();
+  const series24h = computeTimeSeries([], 3600000, pricing, { range: '24h', granularity: 'hour', nowMs: midDayNow });
+  assert.equal(series24h.length, 24);
+  const svg24h = renderTrendSvg(series24h);
+  assert.match(svg24h, /class="day-boundary"/);
+  assert.match(svg24h, />12\/22<\/text>/);
+  assert.match(svg24h, />12\/23<\/text>/);
+  assert.match(svg24h, />00h<\/text>/);
+
+  // Edge case: 00:30 (midnight is the last bucket, index 23)
+  const justAfterMidnight = new Date(2026, 11, 23, 0, 30, 0).getTime();
+  const svgEdgeRight = renderTrendSvg(
+    computeTimeSeries([], 3600000, pricing, { range: '24h', granularity: 'hour', nowMs: justAfterMidnight }),
+  );
+  assert.match(svgEdgeRight, /class="day-boundary"/);
+  assert.match(svgEdgeRight, />12\/22<\/text>/);
+  assert.match(svgEdgeRight, />12\/23<\/text>/);
+  assert.match(svgEdgeRight, />00h<\/text>/);
+
+  // Edge case: 22:30 (midnight is bucket index 1)
+  const lateEvening = new Date(2026, 11, 23, 22, 30, 0).getTime();
+  const svgEdgeLeft = renderTrendSvg(
+    computeTimeSeries([], 3600000, pricing, { range: '24h', granularity: 'hour', nowMs: lateEvening }),
+  );
+  assert.match(svgEdgeLeft, /class="day-boundary"/);
+  assert.match(svgEdgeLeft, />12\/22<\/text>/);
+  assert.match(svgEdgeLeft, />12\/23<\/text>/);
+  assert.match(svgEdgeLeft, />00h<\/text>/);
+
+  // Same-day hourly window ('today') should not render a midnight date split
+  const todaySvg = renderTrendSvg(
+    computeTimeSeries([], 3600000, pricing, { range: 'today', granularity: 'hour', nowMs: midDayNow }),
+  );
+  assert.doesNotMatch(todaySvg, /class="day-boundary"/);
+
+  // Multi-day daily window ('7d') already renders dates on X-axis and should not render midnight split
+  const weekSvg = renderTrendSvg(
+    computeTimeSeries([], 86400000, pricing, { range: '7d', granularity: 'day', nowMs: midDayNow }),
+  );
+  assert.doesNotMatch(weekSvg, /class="day-boundary"/);
 });
 
 test('enrichCallRecord flags short buffered bursts as speedFiltered while preserving rawSpeed', () => {
