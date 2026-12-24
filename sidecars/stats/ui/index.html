@@ -98,8 +98,55 @@
     details.archived-box summary { cursor: pointer; font-weight: 600; font-size: 12px; color: var(--muted); }
     .cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 10px; }
     .cfg-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--muted); }
-    .legend { display: flex; gap: 14px; font-size: 11px; color: var(--muted); margin-bottom: 8px; }
-    .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+    .legend { display: flex; gap: 6px 10px; flex-wrap: wrap; align-items: center; font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+    .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; flex-shrink: 0; }
+    .legend-btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      border: 1px solid transparent; background: transparent; color: var(--muted);
+      border-radius: 6px; padding: 2px 6px; font: 500 11px/1.2 inherit; cursor: pointer; max-width: 180px;
+    }
+    .legend-btn:hover { border-color: var(--border); background: var(--bg); color: var(--text); }
+    .legend-btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 600; }
+    .legend-btn.dim { opacity: 0.42; }
+    .legend-btn i { margin-right: 0; }
+    .legend-btn .legend-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .trend-wrap { position: relative; }
+    .trend-slot .trend-hover-bg { transition: opacity 0.1s ease; pointer-events: none; }
+    .trend-slot.is-hover .trend-hover-bg { opacity: 0.07; }
+    .trend-slot .trend-bar { pointer-events: none; }
+    .trend-slot .trend-hit { cursor: default; }
+    .trend-tip {
+      position: absolute; top: 0; left: 0; z-index: 20; pointer-events: none;
+      min-width: 176px; padding: 8px 10px; border-radius: 8px;
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      box-shadow: 0 10px 26px rgba(15, 23, 42, 0.22);
+      font-size: 11.5px; line-height: 1.45; font-variant-numeric: tabular-nums;
+      opacity: 0; visibility: hidden; transition: opacity 0.1s ease;
+    }
+    @media (prefers-color-scheme: dark) {
+      .trend-tip {
+        background: #1c2230;
+        border-color: rgba(255, 255, 255, 0.14);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.50);
+      }
+    }
+    .trend-tip.visible { opacity: 1; visibility: visible; }
+    .trend-tip-title {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      font-weight: 700; padding-bottom: 5px; margin-bottom: 5px;
+      border-bottom: 1px solid var(--border);
+    }
+    .trend-tip-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 1.5px 0;
+    }
+    .trend-tip-lbl {
+      display: inline-flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; min-width: 0;
+    }
+    .trend-tip-name { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .trend-tip-dot { width: 7px; height: 7px; border-radius: 2px; flex-shrink: 0; }
+    .trend-tip-val { font-weight: 600; white-space: nowrap; }
+    .trend-tip-pct { color: var(--muted); font-weight: 400; margin-left: 3px; }
+    .trend-tip-sep { height: 1px; background: var(--border); margin: 4px 0; }
     .muted { color: var(--muted); font-size: 11px; }
     .link-btn { background: none; border: 0; color: var(--accent); cursor: pointer; font-size: 11.5px; padding: 0; }
     @media (max-width: 640px) {
@@ -118,8 +165,14 @@
       let data = null;
       let activeTab = 'models';
       let trendMetric = 'tokens';
+      let trendGroupBy = 'model';
+      let trendFocusModel = null;
       let highlightKey = null;
       const filter = { conversationScope: 'current', range: 'all', scope: 'all', model: 'all', sort: 'time_desc' };
+
+      const MODEL_PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#06b6d4', '#f97316', '#84cc16'];
+      const OTHER_MODEL_COLOR = '#64748b';
+      const OTHER_MODEL_ID = '__other__';
 
       const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
       const fmtInt = n => n == null || !Number.isFinite(n) ? '—' : n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : Math.round(n).toLocaleString();
@@ -184,10 +237,274 @@
         return `${d.getMonth() + 1}/${d.getDate()}`;
       }
 
-      function renderTrendSvg(series) {
+      function pickTrendMetric(obj, metric) {
+        if (!obj) return 0;
+        if (metric === 'cost') return obj.costUsd || 0;
+        if (metric === 'requests') return obj.requests || 0;
+        return (obj.inputTokens || 0) + (obj.cacheReadTokens || 0) + (obj.outputTokens || 0);
+      }
+
+      function fmtTrendMetricVal(val, metric) {
+        if (metric === 'cost') return fmtUsd(val);
+        if (metric === 'requests') return String(Math.round(val));
+        return fmtInt(val);
+      }
+
+      function buildTrendModelMeta(series, metric = 'tokens', maxNamed = 7) {
+        const totals = new Map();
+        for (const bucket of series || []) {
+          const byModel = bucket?.byModel;
+          if (!byModel || typeof byModel !== 'object') continue;
+          for (const [name, st] of Object.entries(byModel)) {
+            let agg = totals.get(name);
+            if (!agg) {
+              agg = { name, tokens: 0, costUsd: 0, requests: 0, metricVal: 0 };
+              totals.set(name, agg);
+            }
+            const tok = (st.inputTokens || 0) + (st.cacheReadTokens || 0) + (st.outputTokens || 0);
+            agg.tokens += tok;
+            agg.costUsd += st.costUsd || 0;
+            agg.requests += st.requests || 0;
+            agg.metricVal += pickTrendMetric(st, metric);
+          }
+        }
+
+        // Stable color assignment across metrics based on total tokens -> requests -> name
+        const colorOrder = [...totals.values()].sort(
+          (a, b) => b.tokens - a.tokens || b.requests - a.requests || a.name.localeCompare(b.name),
+        );
+        const colorMap = new Map();
+        colorOrder.forEach((entry, idx) => {
+          colorMap.set(entry.name, idx < maxNamed ? MODEL_PALETTE[idx % MODEL_PALETTE.length] : OTHER_MODEL_COLOR);
+        });
+
+        const ranked = [...totals.values()].sort(
+          (a, b) => b.metricVal - a.metricVal || b.tokens - a.tokens || b.requests - a.requests || a.name.localeCompare(b.name),
+        );
+        const named = ranked.slice(0, maxNamed);
+        const rest = ranked.slice(maxNamed);
+
+        const items = named.map(entry => ({
+          id: entry.name,
+          label: entry.name,
+          color: colorMap.get(entry.name) || MODEL_PALETTE[0],
+          members: [entry.name],
+          total: entry.metricVal,
+        }));
+        if (rest.length) {
+          items.push({
+            id: OTHER_MODEL_ID,
+            label: '其他',
+            color: OTHER_MODEL_COLOR,
+            members: rest.map(r => r.name),
+            total: rest.reduce((sum, r) => sum + r.metricVal, 0),
+          });
+        }
+
+        const byId = new Map(items.map(it => [it.id, it]));
+        const colorOf = name => colorMap.get(name) || OTHER_MODEL_COLOR;
+        const statsForItem = (bucket, item) => {
+          const byModel = bucket?.byModel || {};
+          if (!item) return { requests: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0 };
+          if (item.members.length === 1) {
+            const st = byModel[item.members[0]];
+            return st || { requests: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0 };
+          }
+          let requests = 0, inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, costUsd = 0;
+          for (const member of item.members) {
+            const st = byModel[member];
+            if (!st) continue;
+            requests += st.requests || 0;
+            inputTokens += st.inputTokens || 0;
+            cacheReadTokens += st.cacheReadTokens || 0;
+            outputTokens += st.outputTokens || 0;
+            costUsd += st.costUsd || 0;
+          }
+          return { requests, inputTokens, cacheReadTokens, outputTokens, costUsd };
+        };
+        const valueForItem = (bucket, item, m = metric) => pickTrendMetric(statsForItem(bucket, item), m);
+
+        return { items, byId, colorOf, statsForItem, valueForItem };
+      }
+
+      function formatTrendTooltipHtml(d, isHour, opts = {}) {
+        const dt = new Date(d.bucketMs);
+        const title = isHour
+          ? `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:00`
+          : `${dt.getMonth() + 1}/${dt.getDate()}`;
+
+        if (opts.groupBy === 'model' && d.byModel != null) {
+          const metric = opts.metric || 'tokens';
+          const modelMeta = opts.modelMeta || buildTrendModelMeta([d], metric);
+          const focusItem = opts.focusModel ? modelMeta.byId.get(opts.focusModel) : null;
+          const totalLabel = metric === 'cost' ? '总费用' : metric === 'requests' ? '总请求' : '总 Tokens';
+
+          let rows = [];
+          let totalVal = 0;
+          let totTokens = 0;
+          let totCost = 0;
+          let totRequests = 0;
+          let hasActive = false;
+
+          if (focusItem) {
+            const st = modelMeta.statsForItem(d, focusItem);
+            totalVal = pickTrendMetric(st, metric);
+            totTokens = (st.inputTokens || 0) + (st.cacheReadTokens || 0) + (st.outputTokens || 0);
+            totCost = st.costUsd || 0;
+            totRequests = st.requests || 0;
+            if (totalVal > 0) {
+              hasActive = true;
+              rows.push({ label: focusItem.label, color: focusItem.color, val: totalVal });
+            }
+          } else {
+            const rawEntries = Object.entries(d.byModel || {})
+              .map(([name, st]) => ({ name, val: pickTrendMetric(st, metric), st }))
+              .filter(e => e.val > 0)
+              .sort((a, b) => b.val - a.val || a.name.localeCompare(b.name));
+            totalVal = rawEntries.reduce((sum, e) => sum + e.val, 0);
+            totTokens = (d.inputTokens || 0) + (d.cacheReadTokens || 0) + (d.outputTokens || 0);
+            totCost = d.costUsd || 0;
+            totRequests = d.requests || 0;
+            hasActive = rawEntries.length > 0;
+
+            const topEntries = rawEntries.slice(0, 5);
+            const restEntries = rawEntries.slice(5);
+            rows = topEntries.map(e => ({ label: e.name, color: modelMeta.colorOf(e.name), val: e.val }));
+            if (restEntries.length) {
+              rows.push({
+                label: `其他 ${restEntries.length} 个模型`,
+                color: OTHER_MODEL_COLOR,
+                val: restEntries.reduce((sum, e) => sum + e.val, 0),
+              });
+            }
+          }
+
+          const modelRowsHtml = rows.length
+            ? rows.map(r => {
+                const pct = totalVal > 0 ? Math.round((r.val / totalVal) * 100) : 0;
+                return `
+                  <div class="trend-tip-row">
+                    <span class="trend-tip-lbl">
+                      <i class="trend-tip-dot" style="background:${r.color}"></i>
+                      <span class="trend-tip-name">${esc(r.label)}</span>
+                    </span>
+                    <span class="trend-tip-val">${esc(fmtTrendMetricVal(r.val, metric))}<span class="trend-tip-pct">${pct}%</span></span>
+                  </div>
+                `;
+              }).join('')
+            : '<div class="trend-tip-row"><span class="trend-tip-lbl">该时段无请求</span></div>';
+
+          const footerHtml = metric === 'tokens'
+            ? `
+              <div class="trend-tip-row"><span class="trend-tip-lbl">费用 (API)</span><span class="trend-tip-val">${esc(fmtUsd(totCost))}</span></div>
+              <div class="trend-tip-row"><span class="trend-tip-lbl">平均速度</span><span class="trend-tip-val">${esc(fmtSpeed(hasActive ? d.avgSpeed : null))}</span></div>
+            `
+            : metric === 'cost'
+              ? `
+                <div class="trend-tip-row"><span class="trend-tip-lbl">总 Tokens</span><span class="trend-tip-val">${esc(fmtInt(totTokens))}</span></div>
+                <div class="trend-tip-row"><span class="trend-tip-lbl">请求次数</span><span class="trend-tip-val">${esc(totRequests)}</span></div>
+              `
+              : `
+                <div class="trend-tip-row"><span class="trend-tip-lbl">总 Tokens</span><span class="trend-tip-val">${esc(fmtInt(totTokens))}</span></div>
+                <div class="trend-tip-row"><span class="trend-tip-lbl">费用 (API)</span><span class="trend-tip-val">${esc(fmtUsd(totCost))}</span></div>
+              `;
+
+          return `
+            <div class="trend-tip-title"><span>${esc(title)}</span>${focusItem ? '<span class="muted">已聚焦</span>' : ''}</div>
+            <div class="trend-tip-row"><span class="trend-tip-lbl">${totalLabel}</span><span class="trend-tip-val">${esc(fmtTrendMetricVal(totalVal, metric))}</span></div>
+            <div class="trend-tip-sep"></div>
+            ${modelRowsHtml}
+            <div class="trend-tip-sep"></div>
+            ${footerHtml}
+          `;
+        }
+
+        return `
+          <div class="trend-tip-title">${esc(title)}</div>
+          <div class="trend-tip-row"><span class="trend-tip-lbl">请求</span><span class="trend-tip-val">${esc(d.requests)}</span></div>
+          <div class="trend-tip-row"><span class="trend-tip-lbl"><i class="trend-tip-dot" style="background:#3b82f6"></i>未缓存输入</span><span class="trend-tip-val">${esc(fmtInt(d.inputTokens))}</span></div>
+          <div class="trend-tip-row"><span class="trend-tip-lbl"><i class="trend-tip-dot" style="background:#10b981"></i>缓存读取</span><span class="trend-tip-val">${esc(fmtInt(d.cacheReadTokens))}</span></div>
+          <div class="trend-tip-row"><span class="trend-tip-lbl"><i class="trend-tip-dot" style="background:#f59e0b"></i>输出 Tokens</span><span class="trend-tip-val">${esc(fmtInt(d.outputTokens))}</span></div>
+          <div class="trend-tip-sep"></div>
+          <div class="trend-tip-row"><span class="trend-tip-lbl">费用 (API)</span><span class="trend-tip-val">${esc(fmtUsd(d.costUsd))}</span></div>
+          <div class="trend-tip-row"><span class="trend-tip-lbl">平均速度</span><span class="trend-tip-val">${esc(fmtSpeed(d.avgSpeed))}</span></div>
+        `;
+      }
+
+      function bindTrendTooltip(container, series, tipOpts = {}) {
+        const wrap = container?.querySelector('.trend-wrap');
+        const tip = container?.querySelector('#trendTip');
+        if (!wrap || !tip || !series?.length) return;
+        const isHour = (series[0]?.granularity || 'day') === 'hour';
+        let activeIdx = -1;
+        let activeSlot = null;
+
+        const hide = () => {
+          tip.classList.remove('visible');
+          if (activeSlot) {
+            activeSlot.classList.remove('is-hover');
+            activeSlot = null;
+          }
+          activeIdx = -1;
+        };
+
+        wrap.addEventListener('mousemove', e => {
+          const slot = e.target?.closest?.('[data-slot-idx]');
+          if (!slot || !wrap.contains(slot)) {
+            hide();
+            return;
+          }
+          const idx = Number(slot.dataset.slotIdx);
+          const item = series[idx];
+          if (!Number.isInteger(idx) || !item) {
+            hide();
+            return;
+          }
+          if (idx !== activeIdx) {
+            if (activeSlot) activeSlot.classList.remove('is-hover');
+            activeSlot = slot;
+            activeSlot.classList.add('is-hover');
+            activeIdx = idx;
+            tip.innerHTML = formatTrendTooltipHtml(item, isHour, tipOpts);
+          }
+          tip.classList.add('visible');
+
+          const wrapRect = wrap.getBoundingClientRect();
+          const tipW = tip.offsetWidth;
+          const tipH = tip.offsetHeight;
+          const mx = e.clientX - wrapRect.left;
+          const my = e.clientY - wrapRect.top;
+
+          let left = mx + 14;
+          if (left + tipW > wrapRect.width - 8) left = mx - tipW - 14;
+          left = Math.max(8, Math.min(Math.max(8, wrapRect.width - tipW - 8), left));
+
+          let top = my - tipH / 2;
+          top = Math.max(6, Math.min(Math.max(6, wrapRect.height - tipH - 6), top));
+
+          tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+        });
+
+        wrap.addEventListener('mouseleave', hide);
+      }
+
+      function renderTrendSvg(series, renderOpts = {}) {
         if (!series?.length) return '<div class="empty">当前时间范围暂无趋势数据</div>';
         const granularity = series[0]?.granularity || 'day';
         const isHour = granularity === 'hour';
+        const metric = renderOpts.metric || trendMetric;
+        const allowModelToggle = renderOpts.allowModelToggle != null ? renderOpts.allowModelToggle : filter.model === 'all';
+        const requestedGroupBy = renderOpts.groupBy || (allowModelToggle ? trendGroupBy : 'breakdown');
+        const effectiveGroupBy = allowModelToggle && requestedGroupBy === 'model' ? 'model' : 'breakdown';
+        const modelMeta = renderOpts.modelMeta || buildTrendModelMeta(series, metric, 7);
+        const requestedFocus = renderOpts.focusModel !== undefined ? renderOpts.focusModel : trendFocusModel;
+        const focusModel = effectiveGroupBy === 'model' && requestedFocus && modelMeta.byId.has(requestedFocus)
+          ? requestedFocus
+          : null;
+        const focusItem = focusModel ? modelMeta.byId.get(focusModel) : null;
+        const hasCalls = series.some(d => (d.requests || 0) > 0 || pickTrendMetric(d, metric) > 0);
+        const missingModelBreakdown = effectiveGroupBy === 'model' && hasCalls && series.every(d => d.byModel == null);
+        const renderMode = missingModelBreakdown ? 'breakdown' : effectiveGroupBy;
 
         const dayBoundaries = [];
         if (isHour && series.length > 1) {
@@ -215,11 +532,14 @@
         const padB = 30;
         const plotW = w - padL - padR, plotH = h - padT - padB;
 
-        const values = series.map(d =>
-          trendMetric === 'cost' ? d.costUsd : trendMetric === 'requests' ? d.requests : (d.inputTokens + d.cacheReadTokens + d.outputTokens)
-        );
+        const values = series.map(d => {
+          if (effectiveGroupBy === 'model' && focusItem) {
+            return modelMeta.valueForItem(d, focusItem, metric);
+          }
+          return pickTrendMetric(d, metric);
+        });
         const rawMax = Math.max(0, ...values);
-        const divisions = trendMetric === 'requests' && rawMax <= 4 ? Math.max(2, Math.ceil(rawMax || 2)) : 4;
+        const divisions = metric === 'requests' && rawMax <= 4 ? Math.max(2, Math.ceil(rawMax || 2)) : 4;
         const axis = computeNiceYAxis(rawMax || 1, divisions);
         const yMax = axis.max;
 
@@ -231,7 +551,7 @@
           const isZero = idx === 0;
           return `
             <line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="currentColor" stroke-width="1" opacity="${isZero ? '0.20' : '0.10'}"/>
-            <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="currentColor" opacity="0.65">${esc(fmtAxisTick(tickVal, trendMetric))}</text>
+            <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="currentColor" opacity="0.65">${esc(fmtAxisTick(tickVal, metric))}</text>
           `;
         }).join('');
 
@@ -275,19 +595,35 @@
           `;
         }).join('');
 
+        // Reverse order puts the highest-volume model on the baseline for easier comparison
+        const stackItems = focusItem ? [focusItem] : [...modelMeta.items].reverse();
+
         const bars = series.map((d, i) => {
           const x = padL + i * step + (step - barW) / 2;
           const dt = new Date(d.bucketMs);
           const xLabel = isHour
             ? `${String(dt.getHours()).padStart(2, '0')}h`
             : `${dt.getMonth() + 1}/${dt.getDate()}`;
-          const tipDate = isHour
-            ? `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:00`
-            : `${dt.getMonth() + 1}/${dt.getDate()}`;
-          const tip = `${tipDate} | 请求 ${d.requests} | 输入 ${fmtInt(d.inputTokens)} | 缓存 ${fmtInt(d.cacheReadTokens)} | 输出 ${fmtInt(d.outputTokens)} | 费用 ${fmtUsd(d.costUsd)} | 均速 ${fmtSpeed(d.avgSpeed)}`;
 
           let barShapes = '';
-          if (trendMetric === 'tokens') {
+          if (renderMode === 'model') {
+            if (stackItems.length) {
+              let cursorY = padT + plotH;
+              const segs = [];
+              for (const item of stackItems) {
+                const val = modelMeta.valueForItem(d, item, metric);
+                if (val <= 0) continue;
+                const segH = Math.max(1.5, (val / yMax) * plotH);
+                const y = cursorY - segH;
+                segs.push({ y, h: segH, color: item.color });
+                cursorY = y;
+              }
+              barShapes = segs.map((s, si) => {
+                const isTop = si === segs.length - 1;
+                return `<rect class="trend-bar" x="${x.toFixed(1)}" y="${s.y.toFixed(1)}" width="${barW.toFixed(1)}" height="${s.h.toFixed(1)}" fill="${s.color}" rx="${isTop ? 2 : 0.5}"/>`;
+              }).join('');
+            }
+          } else if (metric === 'tokens') {
             const tot = d.inputTokens + d.cacheReadTokens + d.outputTokens;
             if (tot > 0) {
               const hIn = (d.inputTokens / yMax) * plotH;
@@ -297,18 +633,18 @@
               const yCache = yOut - hCache;
               const yIn = yCache - hIn;
               barShapes = `
-                <rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, hIn).toFixed(1)}" fill="#3b82f6" rx="2"/>
-                <rect x="${x.toFixed(1)}" y="${yCache.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, hCache).toFixed(1)}" fill="#10b981" rx="2"/>
-                <rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, hOut).toFixed(1)}" fill="#f59e0b" rx="2"/>
+                <rect class="trend-bar" x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, hIn).toFixed(1)}" fill="#3b82f6" rx="2"/>
+                <rect class="trend-bar" x="${x.toFixed(1)}" y="${yCache.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, hCache).toFixed(1)}" fill="#10b981" rx="2"/>
+                <rect class="trend-bar" x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, hOut).toFixed(1)}" fill="#f59e0b" rx="2"/>
               `;
             }
           } else {
-            const val = trendMetric === 'cost' ? d.costUsd : d.requests;
+            const val = metric === 'cost' ? d.costUsd : d.requests;
             if (val > 0) {
               const bh = Math.max(2, (val / yMax) * plotH);
               const by = padT + plotH - bh;
-              const fill = trendMetric === 'cost' ? '#f97316' : '#38bdf8';
-              barShapes = `<rect x="${x.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${fill}" rx="3"/>`;
+              const fill = metric === 'cost' ? '#f97316' : '#38bdf8';
+              barShapes = `<rect class="trend-bar" x="${x.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${fill}" rx="3"/>`;
             }
           }
 
@@ -316,34 +652,64 @@
           const textX = i === 0 ? padL : i === series.length - 1 ? w - padR : x + barW / 2;
           const isMidnightTick = boundarySet.has(i);
           return `
-            <g>
-              <title>${esc(tip)}</title>
+            <g class="trend-slot" data-slot-idx="${i}">
+              <rect class="trend-hover-bg" x="${(padL + i * step + 1).toFixed(1)}" y="${padT}" width="${Math.max(2, step - 2).toFixed(1)}" height="${plotH}" rx="4" fill="currentColor" opacity="0"/>
               ${barShapes}
               ${tickSet.has(i) ? `<text x="${textX.toFixed(1)}" y="${h - 8}" text-anchor="${anchor}" font-size="10.5" ${isMidnightTick ? 'font-weight="600" opacity="0.88"' : 'opacity="0.65"'} fill="currentColor">${esc(xLabel)}</text>` : ''}
+              <rect class="trend-hit" x="${(padL + i * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent"/>
             </g>
           `;
         }).join('');
 
+        const legendHtml = missingModelBreakdown
+          ? '<span class="badge warn" style="margin-left:0;">后台服务尚未重载（缺 byModel 字段），请在插件管理页关闭再开启插件或重启 Antigravity</span>'
+          : effectiveGroupBy === 'model'
+          ? (modelMeta.items.length
+              ? modelMeta.items.map(m => {
+                  const isActive = focusModel === m.id;
+                  const isDim = Boolean(focusModel && !isActive);
+                  const tipText = m.id === OTHER_MODEL_ID
+                    ? `其他 ${m.members.length} 个模型：${m.members.join('、')}`
+                    : (isActive ? '点击取消单模型聚焦' : `点击仅查看 ${m.label}`);
+                  return `<button type="button" class="legend-btn${isActive ? ' active' : ''}${isDim ? ' dim' : ''}" data-focus-model="${esc(m.id)}" title="${esc(tipText)}"><i style="background:${m.color}"></i><span class="legend-name">${esc(m.label)}</span></button>`;
+                }).join('') + (focusModel ? '<button type="button" class="link-btn" data-clear-focus="1" style="margin-left:2px;">全部</button>' : '')
+              : '<span class="muted">按模型分布（暂无数据）</span>')
+          : metric === 'tokens'
+            ? '<span><i style="background:#3b82f6"></i>未缓存输入</span><span><i style="background:#10b981"></i>缓存读取</span><span><i style="background:#f59e0b"></i>输出 Tokens</span>'
+            : metric === 'cost'
+              ? '<span><i style="background:#f97316"></i>API 估算费用 (USD)</span>'
+              : '<span><i style="background:#38bdf8"></i>模型请求次数</span>';
+
+        const breakdownLabel = metric === 'tokens' ? '按构成' : '汇总';
+        const groupToggleHtml = allowModelToggle
+          ? `<div class="seg">
+              <button type="button" data-trend-group="model" class="${effectiveGroupBy === 'model' ? 'active' : ''}">按模型</button>
+              <button type="button" data-trend-group="breakdown" class="${effectiveGroupBy === 'breakdown' ? 'active' : ''}">${breakdownLabel}</button>
+            </div>`
+          : '';
+
         return `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
             <div class="legend" style="margin-bottom:0;">
-              ${trendMetric === 'tokens'
-                ? '<span><i style="background:#3b82f6"></i>未缓存输入</span><span><i style="background:#10b981"></i>缓存读取</span><span><i style="background:#f59e0b"></i>输出 Tokens</span>'
-                : trendMetric === 'cost'
-                  ? '<span><i style="background:#f97316"></i>API 估算费用 (USD)</span>'
-                  : '<span><i style="background:#38bdf8"></i>模型请求次数</span>'}
+              ${legendHtml}
             </div>
-            <div class="seg">
-              <button type="button" data-trend-metric="tokens" class="${trendMetric === 'tokens' ? 'active' : ''}">Tokens</button>
-              <button type="button" data-trend-metric="cost" class="${trendMetric === 'cost' ? 'active' : ''}">费用</button>
-              <button type="button" data-trend-metric="requests" class="${trendMetric === 'requests' ? 'active' : ''}">请求数</button>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              ${groupToggleHtml}
+              <div class="seg">
+                <button type="button" data-trend-metric="tokens" class="${metric === 'tokens' ? 'active' : ''}">Tokens</button>
+                <button type="button" data-trend-metric="cost" class="${metric === 'cost' ? 'active' : ''}">费用</button>
+                <button type="button" data-trend-metric="requests" class="${metric === 'requests' ? 'active' : ''}">请求数</button>
+              </div>
             </div>
           </div>
-          <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" style="display:block;">
-            ${gridLines}
-            ${daySplitMarks}
-            ${bars}
-          </svg>
+          <div class="trend-wrap">
+            <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" style="display:block;">
+              ${gridLines}
+              ${daySplitMarks}
+              ${bars}
+            </svg>
+            <div class="trend-tip" id="trendTip" role="tooltip"></div>
+          </div>
         `;
       }
 
@@ -361,8 +727,24 @@
             ? '<span class="badge warn">底部胶囊未连接（需 --remote-debugging-port=9222）</span>'
             : '';
 
+        let trendModelMeta = null;
+        let effectiveTrendGroupBy = 'breakdown';
         let tabHtml = '';
-        if (activeTab === 'models') {
+        if (activeTab === 'trends') {
+          const canGroupByModel = filter.model === 'all';
+          effectiveTrendGroupBy = canGroupByModel && trendGroupBy === 'model' ? 'model' : 'breakdown';
+          trendModelMeta = buildTrendModelMeta(data.timeSeries, trendMetric, 7);
+          if (effectiveTrendGroupBy !== 'model' || (trendFocusModel && !trendModelMeta.byId.has(trendFocusModel))) {
+            trendFocusModel = null;
+          }
+          tabHtml = renderTrendSvg(data.timeSeries, {
+            groupBy: effectiveTrendGroupBy,
+            metric: trendMetric,
+            focusModel: trendFocusModel,
+            allowModelToggle: canGroupByModel,
+            modelMeta: trendModelMeta,
+          });
+        } else if (activeTab === 'models') {
           tabHtml = data.byModel.length ? `
             <div class="table-wrap">
               <table>
@@ -389,8 +771,6 @@
               </table>
             </div>
           ` : '<div class="empty">当前筛选条件下暂无模型请求记录</div>';
-        } else if (activeTab === 'trends') {
-          tabHtml = renderTrendSvg(data.timeSeries);
         } else if (activeTab === 'calls') {
           tabHtml = data.recentCalls.length ? `
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
@@ -596,11 +976,33 @@
         root.querySelectorAll('[data-conv-scope]').forEach(b => b.addEventListener('click', () => { filter.conversationScope = b.dataset.convScope; load(); }));
         root.querySelectorAll('[data-range]').forEach(b => b.addEventListener('click', () => { filter.range = b.dataset.range; load(); }));
         root.querySelector('#scopeSel')?.addEventListener('change', e => { filter.scope = e.target.value; load(); });
-        root.querySelector('#modelSel')?.addEventListener('change', e => { filter.model = e.target.value; load(); });
+        root.querySelector('#modelSel')?.addEventListener('change', e => { filter.model = e.target.value; trendFocusModel = null; load(); });
         root.querySelector('#sortSel')?.addEventListener('change', e => { filter.sort = e.target.value; load(); });
         root.querySelector('#syncBtn')?.addEventListener('click', async () => { await api('/api/sync', { method: 'POST' }); await load(); });
         root.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { activeTab = b.dataset.tab; render(); }));
         root.querySelectorAll('[data-trend-metric]').forEach(b => b.addEventListener('click', () => { trendMetric = b.dataset.trendMetric; render(); }));
+        root.querySelectorAll('[data-trend-group]').forEach(b => b.addEventListener('click', () => {
+          trendGroupBy = b.dataset.trendGroup;
+          if (trendGroupBy !== 'model') trendFocusModel = null;
+          render();
+        }));
+        root.querySelectorAll('[data-focus-model]').forEach(b => b.addEventListener('click', () => {
+          const id = b.dataset.focusModel;
+          trendFocusModel = trendFocusModel === id ? null : id;
+          render();
+        }));
+        root.querySelector('[data-clear-focus]')?.addEventListener('click', () => {
+          trendFocusModel = null;
+          render();
+        });
+        if (activeTab === 'trends') {
+          bindTrendTooltip(root, data.timeSeries, {
+            groupBy: effectiveTrendGroupBy,
+            metric: trendMetric,
+            focusModel: trendFocusModel,
+            modelMeta: trendModelMeta,
+          });
+        }
         root.querySelector('#costCard')?.addEventListener('click', () => { if (s.cost.unpricedRequests) { activeTab = 'settings'; render(); } });
         root.querySelector('#peakCard')?.addEventListener('click', () => {
           if (!peak) return;

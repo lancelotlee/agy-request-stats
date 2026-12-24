@@ -10,13 +10,13 @@ import { PricingEngine } from '../lib/pricing.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML_PATH = join(HERE, '..', 'ui', 'index.html');
 
-function loadIndexTrendRenderer() {
+function loadIndexTrendHelpers() {
   const html = readFileSync(INDEX_HTML_PATH, 'utf8');
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(scriptMatch, 'index.html should contain an inline script');
   const exposedScript = scriptMatch[1].replace(
     'load().catch(',
-    'globalThis.__renderTrendSvg = renderTrendSvg; return; load().catch(',
+    'globalThis.__renderTrendSvg = renderTrendSvg; globalThis.__formatTrendTooltipHtml = formatTrendTooltipHtml; globalThis.__buildTrendModelMeta = buildTrendModelMeta; return; load().catch(',
   );
   const ctx = {
     location: { search: '' },
@@ -27,7 +27,17 @@ function loadIndexTrendRenderer() {
   };
   vm.runInNewContext(exposedScript, ctx);
   assert.equal(typeof ctx.__renderTrendSvg, 'function');
-  return ctx.__renderTrendSvg;
+  assert.equal(typeof ctx.__formatTrendTooltipHtml, 'function');
+  assert.equal(typeof ctx.__buildTrendModelMeta, 'function');
+  return {
+    renderTrendSvg: ctx.__renderTrendSvg,
+    formatTrendTooltipHtml: ctx.__formatTrendTooltipHtml,
+    buildTrendModelMeta: ctx.__buildTrendModelMeta,
+  };
+}
+
+function loadIndexTrendRenderer() {
+  return loadIndexTrendHelpers().renderTrendSvg;
 }
 
 test('computeSummary calculates all 7 dimensions accurately and filters short burst spikes', () => {
@@ -177,6 +187,171 @@ test('24h trend chart marks dates before and after midnight without affecting si
     computeTimeSeries([], 86400000, pricing, { range: '7d', granularity: 'day', nowMs: midDayNow }),
   );
   assert.doesNotMatch(weekSvg, /class="day-boundary"/);
+});
+
+test('trend chart uses vertical tooltip card and full-column hover hit targets instead of native title', () => {
+  const pricing = new PricingEngine();
+  const { renderTrendSvg, formatTrendTooltipHtml } = loadIndexTrendHelpers();
+  const bucketMs = new Date(2026, 11, 23, 11, 0, 0).getTime();
+  const series = computeTimeSeries([
+    {
+      cascadeId: 'c1', callIndex: 0, timestampMs: bucketMs,
+      modelDisplay: 'Gemini Neon', modelRaw: 'gemini-4-neon-high', isSubagent: 0,
+      inputTokens: 42_800, cacheReadTokens: 1_600_000, cacheWriteTokens: 0, outputTokens: 4_280,
+      ttftSec: 1.5, streamSec: 34.5,
+    },
+  ], 3600000, pricing, { range: 'today', granularity: 'hour', nowMs: bucketMs });
+
+  const svg = renderTrendSvg(series);
+  assert.match(svg, /class="trend-wrap"/);
+  assert.match(svg, /class="trend-tip"/);
+  assert.match(svg, /class="trend-hit"/);
+  assert.match(svg, /data-slot-idx="0"/);
+  assert.doesNotMatch(svg, /<title>/);
+
+  const hourTipHtml = formatTrendTooltipHtml(series[11], true);
+  assert.match(hourTipHtml, /class="trend-tip-title"[^>]*>12\/23 11:00<\/div>/);
+  const rows = hourTipHtml.match(/class="trend-tip-row"/g) || [];
+  assert.equal(rows.length, 6);
+  assert.match(hourTipHtml, /请求[\s\S]*>1</);
+  assert.match(hourTipHtml, /未缓存输入[\s\S]*>42\.8k</);
+  assert.match(hourTipHtml, /缓存读取[\s\S]*>1\.60M</);
+  assert.match(hourTipHtml, /输出 Tokens[\s\S]*>4,280</);
+  assert.match(hourTipHtml, /费用 \(API\)[\s\S]*>\$/);
+  assert.match(hourTipHtml, /平均速度[\s\S]*tok\/s/);
+
+  const dayTipHtml = formatTrendTooltipHtml(series[11], false);
+  assert.match(dayTipHtml, /class="trend-tip-title"[^>]*>12\/23<\/div>/);
+});
+
+test('computeTimeSeries aggregates per-model breakdown in each bucket accurately', () => {
+  const pricing = new PricingEngine();
+  const h11 = new Date(2026, 11, 23, 11, 15, 0).getTime();
+  const calls = [
+    {
+      cascadeId: 'c1', callIndex: 0, timestampMs: h11,
+      modelDisplay: 'Gemini Neon (High)', modelRaw: 'gemini-4-neon-high', isSubagent: 0,
+      inputTokens: 10_000, cacheReadTokens: 100_000, cacheWriteTokens: 0, outputTokens: 1_000,
+      ttftSec: 1.2, streamSec: 8.0,
+    },
+    {
+      cascadeId: 'c1', callIndex: 1, timestampMs: h11 + 60_000,
+      modelDisplay: 'Claude Opus 5.5', modelRaw: 'claude-opus-5.5', isSubagent: 0,
+      inputTokens: 5_000, cacheReadTokens: 40_000, cacheWriteTokens: 0, outputTokens: 500,
+      ttftSec: 1.6, streamSec: 5.0,
+    },
+    {
+      cascadeId: 'c1', callIndex: 2, timestampMs: h11 + 120_000,
+      modelDisplay: 'Gemini Neon (High)', modelRaw: 'gemini-4-neon-high', isSubagent: 1,
+      inputTokens: 2_000, cacheReadTokens: 20_000, cacheWriteTokens: 0, outputTokens: 300,
+      ttftSec: 0.9, streamSec: 3.0,
+    },
+  ];
+
+  const series = computeTimeSeries(calls, 3600000, pricing, { range: 'today', granularity: 'hour', nowMs: h11 });
+  assert.deepEqual(series[0].byModel, {});
+
+  const bucket = series[11];
+  assert.equal(bucket.requests, 3);
+  assert.equal(Object.keys(bucket.byModel).length, 2);
+  assert.equal(bucket.byModel['Gemini Neon (High)'].requests, 2);
+  assert.equal(bucket.byModel['Gemini Neon (High)'].inputTokens, 12_000);
+  assert.equal(bucket.byModel['Gemini Neon (High)'].cacheReadTokens, 120_000);
+  assert.equal(bucket.byModel['Gemini Neon (High)'].outputTokens, 1_300);
+  assert.equal(bucket.byModel['Gemini Neon (High)'].totalTokens, 133_300);
+  assert.equal(bucket.byModel['Claude Opus 5.5'].requests, 1);
+  assert.equal(bucket.byModel['Claude Opus 5.5'].totalTokens, 45_500);
+
+  const sumReq = Object.values(bucket.byModel).reduce((s, m) => s + m.requests, 0);
+  const sumTok = Object.values(bucket.byModel).reduce((s, m) => s + m.totalTokens, 0);
+  const sumCost = Object.values(bucket.byModel).reduce((s, m) => s + m.costUsd, 0);
+  assert.equal(sumReq, bucket.requests);
+  assert.equal(sumTok, bucket.inputTokens + bucket.cacheReadTokens + bucket.outputTokens);
+  assert.ok(Math.abs(sumCost - bucket.costUsd) < 1e-12);
+});
+
+test('trend chart model mode renders stacked model bars, Top-7 Other grouping, focus rescaling, and Top-5 vertical tooltip', () => {
+  const pricing = new PricingEngine();
+  const { renderTrendSvg, formatTrendTooltipHtml, buildTrendModelMeta } = loadIndexTrendHelpers();
+  const h11 = new Date(2026, 11, 23, 11, 0, 0).getTime();
+
+  // 8 distinct models in one hour to test both Top-7 chart grouping and Top-5 tooltip grouping
+  const calls = Array.from({ length: 8 }, (_, idx) => ({
+    cascadeId: 'c1',
+    callIndex: idx,
+    timestampMs: h11 + idx * 1000,
+    modelDisplay: `Model-${idx + 1}`,
+    modelRaw: `model-${idx + 1}`,
+    isSubagent: 0,
+    inputTokens: (8 - idx) * 10_000,
+    cacheReadTokens: (8 - idx) * 20_000,
+    cacheWriteTokens: 0,
+    outputTokens: (8 - idx) * 1_000,
+    ttftSec: 1.0,
+    streamSec: 4.0,
+  }));
+
+  const series = computeTimeSeries(calls, 3600000, pricing, { range: 'today', granularity: 'hour', nowMs: h11 });
+  const modelMeta = buildTrendModelMeta(series, 'tokens', 7);
+  assert.equal(modelMeta.items.length, 8); // Top 7 + __other__
+  assert.equal(modelMeta.items[7].id, '__other__');
+
+  const modelSvg = renderTrendSvg(series, {
+    groupBy: 'model',
+    metric: 'tokens',
+    allowModelToggle: true,
+    modelMeta,
+  });
+  assert.match(modelSvg, /data-trend-group="model"/);
+  assert.match(modelSvg, /data-focus-model="Model-1"/);
+  assert.match(modelSvg, /data-focus-model="__other__"/);
+  assert.match(modelSvg, /class="trend-bar"/);
+
+  // Focusing the smallest named model (Model-7: 62k tokens vs 1.116M total) rescales Y-axis downward
+  const focusedSvg = renderTrendSvg(series, {
+    groupBy: 'model',
+    metric: 'tokens',
+    focusModel: 'Model-7',
+    allowModelToggle: true,
+    modelMeta,
+  });
+  assert.match(focusedSvg, /data-clear-focus="1"/);
+  assert.match(focusedSvg, />80k<\/text>/);
+  assert.doesNotMatch(focusedSvg, />1\.2M<\/text>/);
+
+  // Tooltip in model mode shows total, Top 5 models + "其他 3 个模型", percentages, and summary footer
+  const tipHtml = formatTrendTooltipHtml(series[11], true, {
+    groupBy: 'model',
+    metric: 'tokens',
+    modelMeta,
+  });
+  assert.match(tipHtml, /总 Tokens/);
+  assert.match(tipHtml, /Model-1/);
+  assert.match(tipHtml, /Model-5/);
+  assert.match(tipHtml, /其他 3 个模型/);
+  assert.match(tipHtml, /class="trend-tip-pct">\d+%</);
+  assert.match(tipHtml, /费用 \(API\)/);
+  assert.match(tipHtml, /平均速度/);
+
+  // Legacy backend fallback: buckets without byModel field still draw bars and show reload hint
+  const legacySeries = series.map(({ byModel: _ignored, ...rest }) => rest);
+  const legacySvg = renderTrendSvg(legacySeries, {
+    groupBy: 'model',
+    metric: 'tokens',
+    allowModelToggle: true,
+  });
+  assert.match(legacySvg, /class="trend-bar"/);
+  assert.match(legacySvg, /后台服务尚未重载（缺 byModel 字段）/);
+
+  const legacyTipHtml = formatTrendTooltipHtml(legacySeries[11], true, {
+    groupBy: 'model',
+    metric: 'tokens',
+  });
+  assert.match(legacyTipHtml, /请求/);
+  assert.match(legacyTipHtml, /未缓存输入/);
+  assert.match(legacyTipHtml, /缓存读取/);
+  assert.match(legacyTipHtml, /输出 Tokens/);
+  assert.doesNotMatch(legacyTipHtml, /该时段无请求/);
 });
 
 test('enrichCallRecord flags short buffered bursts as speedFiltered while preserving rawSpeed', () => {

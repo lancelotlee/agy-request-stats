@@ -301,10 +301,187 @@
     return `${d.getMonth() + 1}/${d.getDate()}`;
   }
 
-  function renderTrendSvg(series, dark) {
+  const MODEL_PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#06b6d4', '#f97316', '#84cc16'];
+  const OTHER_MODEL_COLOR = '#64748b';
+  const OTHER_MODEL_ID = '__other__';
+
+  function buildCapsuleModelMeta(series, maxNamed = 5) {
+    const totals = new Map();
+    for (const bucket of series || []) {
+      const byModel = bucket?.byModel;
+      if (!byModel || typeof byModel !== 'object') continue;
+      for (const [name, st] of Object.entries(byModel)) {
+        const tok = (st.inputTokens || 0) + (st.cacheReadTokens || 0) + (st.outputTokens || 0);
+        let agg = totals.get(name);
+        if (!agg) {
+          agg = { name, tokens: 0, requests: 0 };
+          totals.set(name, agg);
+        }
+        agg.tokens += tok;
+        agg.requests += st.requests || 0;
+      }
+    }
+    const ranked = [...totals.values()].sort(
+      (a, b) => b.tokens - a.tokens || b.requests - a.requests || a.name.localeCompare(b.name),
+    );
+    const colorMap = new Map();
+    ranked.forEach((entry, idx) => {
+      colorMap.set(entry.name, idx < maxNamed ? MODEL_PALETTE[idx % MODEL_PALETTE.length] : OTHER_MODEL_COLOR);
+    });
+    const named = ranked.slice(0, maxNamed);
+    const rest = ranked.slice(maxNamed);
+    const items = named.map(entry => ({
+      id: entry.name,
+      label: entry.name,
+      color: colorMap.get(entry.name) || MODEL_PALETTE[0],
+      members: [entry.name],
+    }));
+    if (rest.length) {
+      items.push({
+        id: OTHER_MODEL_ID,
+        label: '其他',
+        color: OTHER_MODEL_COLOR,
+        members: rest.map(r => r.name),
+      });
+    }
+    const colorOf = name => colorMap.get(name) || OTHER_MODEL_COLOR;
+    const tokensForItem = (bucket, item) => {
+      const byModel = bucket?.byModel || {};
+      let sum = 0;
+      for (const member of item.members) {
+        const st = byModel[member];
+        if (!st) continue;
+        sum += (st.inputTokens || 0) + (st.cacheReadTokens || 0) + (st.outputTokens || 0);
+      }
+      return sum;
+    };
+    return { items, colorOf, tokensForItem };
+  }
+
+  function formatTrendTooltipHtml(d, isHour, opts = {}) {
+    const dt = new Date(d.bucketMs);
+    const title = isHour
+      ? `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:00`
+      : `${dt.getMonth() + 1}/${dt.getDate()}`;
+    if (opts.useModelMode) {
+      const modelMeta = opts.modelMeta || buildCapsuleModelMeta([d], 5);
+      const rawEntries = Object.entries(d.byModel || {})
+        .map(([name, st]) => ({
+          name,
+          val: (st.inputTokens || 0) + (st.cacheReadTokens || 0) + (st.outputTokens || 0),
+        }))
+        .filter(e => e.val > 0)
+        .sort((a, b) => b.val - a.val || a.name.localeCompare(b.name));
+      const totalTok = rawEntries.reduce((sum, e) => sum + e.val, 0);
+      const topEntries = rawEntries.slice(0, 3);
+      const restEntries = rawEntries.slice(3);
+      const rows = topEntries.map(e => ({ label: e.name, color: modelMeta.colorOf(e.name), val: e.val }));
+      if (restEntries.length) {
+        rows.push({
+          label: `其他 ${restEntries.length} 个模型`,
+          color: OTHER_MODEL_COLOR,
+          val: restEntries.reduce((sum, e) => sum + e.val, 0),
+        });
+      }
+      const rowsHtml = rows.length
+        ? rows.map(r => {
+            const pct = totalTok > 0 ? Math.round((r.val / totalTok) * 100) : 0;
+            return `
+              <div class="trend-tip-row">
+                <span class="trend-tip-lbl">
+                  <i class="trend-tip-dot" style="background:${r.color}"></i>
+                  <span class="trend-tip-name">${esc(r.label)}</span>
+                </span>
+                <span class="trend-tip-val">${esc(fmtInt(r.val))}<span class="trend-tip-pct">${pct}%</span></span>
+              </div>
+            `;
+          }).join('')
+        : '<div class="trend-tip-row"><span class="trend-tip-lbl">该时段无请求</span></div>';
+      return `
+        <div class="trend-tip-title">${esc(title)}</div>
+        <div class="trend-tip-row"><span class="trend-tip-lbl">总 Tokens</span><span class="trend-tip-val">${esc(fmtInt(totalTok))}</span></div>
+        <div class="trend-tip-sep"></div>
+        ${rowsHtml}
+        <div class="trend-tip-sep"></div>
+        <div class="trend-tip-row"><span class="trend-tip-lbl">费用</span><span class="trend-tip-val">${esc(fmtUsd(d.costUsd))}</span></div>
+      `;
+    }
+    return `
+      <div class="trend-tip-title">${esc(title)}</div>
+      <div class="trend-tip-row"><span class="trend-tip-lbl">请求</span><span class="trend-tip-val">${esc(d.requests)}</span></div>
+      <div class="trend-tip-row"><span class="trend-tip-lbl"><i class="trend-tip-dot" style="background:#3b82f6"></i>未缓存输入</span><span class="trend-tip-val">${esc(fmtInt(d.inputTokens))}</span></div>
+      <div class="trend-tip-row"><span class="trend-tip-lbl"><i class="trend-tip-dot" style="background:#10b981"></i>缓存读取</span><span class="trend-tip-val">${esc(fmtInt(d.cacheReadTokens))}</span></div>
+      <div class="trend-tip-row"><span class="trend-tip-lbl"><i class="trend-tip-dot" style="background:#f59e0b"></i>输出 Tokens</span><span class="trend-tip-val">${esc(fmtInt(d.outputTokens))}</span></div>
+      <div class="trend-tip-sep"></div>
+      <div class="trend-tip-row"><span class="trend-tip-lbl">费用 (API)</span><span class="trend-tip-val">${esc(fmtUsd(d.costUsd))}</span></div>
+      <div class="trend-tip-row"><span class="trend-tip-lbl">平均速度</span><span class="trend-tip-val">${esc(fmtSpeed(d.avgSpeed))}</span></div>
+    `;
+  }
+
+  function bindTrendTooltip(container, series, tipOpts = {}) {
+    const wrap = container?.querySelector('.trend-wrap');
+    const tip = container?.querySelector('.trend-tip');
+    if (!wrap || !tip || !series?.length) return;
+    const isHour = (series[0]?.granularity || 'day') === 'hour';
+    let activeIdx = -1;
+    let activeSlot = null;
+
+    const hide = () => {
+      tip.classList.remove('visible');
+      if (activeSlot) {
+        activeSlot.classList.remove('is-hover');
+        activeSlot = null;
+      }
+      activeIdx = -1;
+    };
+
+    wrap.addEventListener('mousemove', e => {
+      const slot = e.target?.closest?.('[data-slot-idx]');
+      if (!slot || !wrap.contains(slot)) {
+        hide();
+        return;
+      }
+      const idx = Number(slot.getAttribute('data-slot-idx'));
+      const item = series[idx];
+      if (!Number.isInteger(idx) || !item) {
+        hide();
+        return;
+      }
+      if (idx !== activeIdx) {
+        if (activeSlot) activeSlot.classList.remove('is-hover');
+        activeSlot = slot;
+        activeSlot.classList.add('is-hover');
+        activeIdx = idx;
+        tip.innerHTML = formatTrendTooltipHtml(item, isHour, tipOpts);
+      }
+      tip.classList.add('visible');
+
+      const wrapRect = wrap.getBoundingClientRect();
+      const tipW = tip.offsetWidth;
+      const tipH = tip.offsetHeight;
+      const mx = e.clientX - wrapRect.left;
+      const my = e.clientY - wrapRect.top;
+
+      let left = mx + 12;
+      if (left + tipW > wrapRect.width - 6) left = mx - tipW - 12;
+      left = Math.max(6, Math.min(Math.max(6, wrapRect.width - tipW - 6), left));
+
+      let top = my - tipH / 2;
+      top = Math.max(4, Math.min(Math.max(4, wrapRect.height - tipH - 4), top));
+
+      tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    });
+
+    wrap.addEventListener('mouseleave', hide);
+  }
+
+  function renderTrendSvg(series, dark, trendOpts = {}) {
     if (!series || !series.length) {
       return '<div class="empty">当前时间范围暂无趋势样本</div>';
     }
+    const useModelMode = Boolean(trendOpts.useModelMode);
+    const modelMeta = trendOpts.modelMeta || buildCapsuleModelMeta(series, 5);
+    const stackItems = [...modelMeta.items].reverse();
     const granularity = series[0]?.granularity || 'day';
     const isHour = granularity === 'hour';
     const dayBoundaries = [];
@@ -381,46 +558,73 @@
 
     const bars = series.map((d, idx) => {
       const x = padL + idx * step + (step - barW) / 2;
-      const hIn = (d.inputTokens / maxTok) * plotH;
-      const hCache = (d.cacheReadTokens / maxTok) * plotH;
-      const hOut = (d.outputTokens / maxTok) * plotH;
-      const yOut = padT + plotH - hOut;
-      const yCache = yOut - hCache;
-      const yIn = yCache - hIn;
+      let barShapes = '';
+      if (useModelMode && stackItems.length) {
+        let cursorY = padT + plotH;
+        const segs = [];
+        for (const item of stackItems) {
+          const val = modelMeta.tokensForItem(d, item);
+          if (val <= 0) continue;
+          const segH = Math.max(1.5, (val / maxTok) * plotH);
+          const y = cursorY - segH;
+          segs.push({ y, h: segH, color: item.color });
+          cursorY = y;
+        }
+        barShapes = segs.map((s, si) =>
+          `<rect class="trend-bar" x="${x.toFixed(1)}" y="${s.y.toFixed(1)}" width="${barW.toFixed(1)}" height="${s.h.toFixed(1)}" fill="${s.color}" rx="${si === segs.length - 1 ? 1.5 : 0.5}"/>`,
+        ).join('');
+      } else {
+        const hIn = (d.inputTokens / maxTok) * plotH;
+        const hCache = (d.cacheReadTokens / maxTok) * plotH;
+        const hOut = (d.outputTokens / maxTok) * plotH;
+        const yOut = padT + plotH - hOut;
+        const yCache = yOut - hCache;
+        const yIn = yCache - hIn;
+        barShapes = `
+          <rect class="trend-bar" x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW.toFixed(1)}" height="${hIn.toFixed(1)}" fill="#3b82f6" rx="1"/>
+          <rect class="trend-bar" x="${x.toFixed(1)}" y="${yCache.toFixed(1)}" width="${barW.toFixed(1)}" height="${hCache.toFixed(1)}" fill="#10b981" rx="1"/>
+          <rect class="trend-bar" x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW.toFixed(1)}" height="${hOut.toFixed(1)}" fill="#f59e0b" rx="1"/>
+        `;
+      }
       const label = new Date(d.bucketMs);
       const xLabel = isHour
         ? `${String(label.getHours()).padStart(2, '0')}h`
-        : `${label.getMonth() + 1}/${label.getDate()}`;
-      const tipDate = isHour
-        ? `${label.getMonth() + 1}/${label.getDate()} ${String(label.getHours()).padStart(2, '0')}:00`
         : `${label.getMonth() + 1}/${label.getDate()}`;
       const anchor = idx === 0 ? 'start' : idx === series.length - 1 ? 'end' : 'middle';
       const textX = idx === 0 ? padL : idx === series.length - 1 ? w - padR : x + barW / 2;
       const isMidnightTick = boundarySet.has(idx);
       return `
-        <g>
-          <title>${esc(tipDate)} | 请求 ${d.requests} | 输入 ${fmtInt(d.inputTokens)} | 缓存 ${fmtInt(d.cacheReadTokens)} | 输出 ${fmtInt(d.outputTokens)} | 费用 ${fmtUsd(d.costUsd)} | 均速 ${fmtSpeed(d.avgSpeed)}</title>
-          <rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW.toFixed(1)}" height="${hIn.toFixed(1)}" fill="#3b82f6" rx="1"/>
-          <rect x="${x.toFixed(1)}" y="${yCache.toFixed(1)}" width="${barW.toFixed(1)}" height="${hCache.toFixed(1)}" fill="#10b981" rx="1"/>
-          <rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW.toFixed(1)}" height="${hOut.toFixed(1)}" fill="#f59e0b" rx="1"/>
+        <g class="trend-slot" data-slot-idx="${idx}">
+          <rect class="trend-hover-bg" x="${(padL + idx * step + 1).toFixed(1)}" y="${padT}" width="${Math.max(2, step - 2).toFixed(1)}" height="${plotH}" rx="3" fill="${dark ? '#e2e8f0' : '#0f172a'}" opacity="0"/>
+          ${barShapes}
           ${tickSet.has(idx) ? `<text x="${textX.toFixed(1)}" y="${h - 6}" text-anchor="${anchor}" font-size="9" ${isMidnightTick ? `font-weight="600" fill="${dateColor}"` : `fill="${mutedColor}"`}>${esc(xLabel)}</text>` : ''}
+          <rect class="trend-hit" x="${(padL + idx * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent"/>
         </g>
       `;
     }).join('');
 
-    return `
-      <div class="legend">
+    const legendHtml = useModelMode
+      ? modelMeta.items.map(m => `<span class="legend-item" title="${esc(m.label)}"><i style="background:${m.color}"></i><span>${esc(m.label)}</span></span>`).join('')
+      : `
         <span><i style="background:#3b82f6"></i>未缓存输入</span>
         <span><i style="background:#10b981"></i>缓存读取</span>
         <span><i style="background:#f59e0b"></i>输出 Tokens</span>
+      `;
+
+    return `
+      <div class="legend">
+        ${legendHtml}
       </div>
-      <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" style="display:block;">
-        <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="${dark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)'}"/>
-        <text x="${padL - 4}" y="${padT + 8}" text-anchor="end" font-size="9" fill="${mutedColor}">${esc(fmtInt(maxTok))}</text>
-        <text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" font-size="9" fill="${mutedColor}">0</text>
-        ${daySplitMarks}
-        ${bars}
-      </svg>
+      <div class="trend-wrap">
+        <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" style="display:block;">
+          <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="${dark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)'}"/>
+          <text x="${padL - 4}" y="${padT + 8}" text-anchor="end" font-size="9" fill="${mutedColor}">${esc(fmtInt(maxTok))}</text>
+          <text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" font-size="9" fill="${mutedColor}">0</text>
+          ${daySplitMarks}
+          ${bars}
+        </svg>
+        <div class="trend-tip" role="tooltip"></div>
+      </div>
     `;
   }
 
@@ -450,6 +654,11 @@
     const cfg = state?.settings || {};
     const status = state?.status || {};
     const peakCall = s?.peakSpeed?.peakCall;
+
+    const capsuleSeries = state?.timeSeries || [];
+    const capsuleModelMeta = buildCapsuleModelMeta(capsuleSeries, 5);
+    const capsuleUseModelMode = currentFilter.model === 'all' && capsuleModelMeta.items.length > 0;
+    const capsuleTrendOpts = { useModelMode: capsuleUseModelMode, modelMeta: capsuleModelMeta };
 
     const tabContent = (() => {
       if (activeTab === 'models') {
@@ -492,7 +701,7 @@
       }
 
       if (activeTab === 'trends') {
-        return renderTrendSvg(state?.timeSeries || [], dark);
+        return renderTrendSvg(capsuleSeries, dark, capsuleTrendOpts);
       }
 
       if (activeTab === 'calls') {
@@ -681,8 +890,41 @@
         .badge.ok { background: rgba(16,185,129,0.2); color: #10b981; }
         .empty { text-align: center; padding: 20px; color: ${dark ? '#94a3b8' : '#64748b'}; }
         .subbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 11px; color: ${dark ? '#94a3b8' : '#64748b'}; }
-        .legend { display: flex; gap: 12px; font-size: 10.5px; color: ${dark ? '#94a3b8' : '#64748b'}; margin-bottom: 4px; }
-        .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; }
+        .legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 10.5px; color: ${dark ? '#94a3b8' : '#64748b'}; margin-bottom: 4px; }
+        .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; flex-shrink: 0; }
+        .legend-item { display: inline-flex; align-items: center; max-width: 120px; }
+        .legend-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .trend-wrap { position: relative; }
+        .trend-slot .trend-hover-bg { transition: opacity 0.1s ease; pointer-events: none; }
+        .trend-slot.is-hover .trend-hover-bg { opacity: 0.08; }
+        .trend-slot .trend-bar { pointer-events: none; }
+        .trend-slot .trend-hit { cursor: default; }
+        .trend-tip {
+          position: absolute; top: 0; left: 0; z-index: 20; pointer-events: none;
+          min-width: 148px; padding: 6px 8px; border-radius: 7px;
+          background: ${dark ? '#1c2230' : '#ffffff'};
+          color: ${dark ? '#e5e7eb' : '#0f172a'};
+          border: 1px solid ${dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.12)'};
+          box-shadow: 0 8px 22px rgba(0,0,0,${dark ? '0.50' : '0.18'});
+          font-size: 10.5px; line-height: 1.35; font-variant-numeric: tabular-nums;
+          opacity: 0; visibility: hidden; transition: opacity 0.1s ease;
+        }
+        .trend-tip.visible { opacity: 1; visibility: visible; }
+        .trend-tip-title {
+          font-weight: 700; padding-bottom: 3px; margin-bottom: 3px;
+          border-bottom: 1px solid ${dark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.10)'};
+        }
+        .trend-tip-row {
+          display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 1px 0;
+        }
+        .trend-tip-lbl {
+          display: inline-flex; align-items: center; gap: 4px; color: ${dark ? '#94a3b8' : '#64748b'}; white-space: nowrap; min-width: 0;
+        }
+        .trend-tip-name { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .trend-tip-dot { width: 6px; height: 6px; border-radius: 2px; flex-shrink: 0; }
+        .trend-tip-val { font-weight: 600; white-space: nowrap; }
+        .trend-tip-pct { color: ${dark ? '#94a3b8' : '#64748b'}; font-weight: 400; margin-left: 3px; }
+        .trend-tip-sep { height: 1px; background: ${dark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.10)'}; margin: 3px 0; }
         .notice { padding: 7px 9px; border-radius: 7px; font-size: 11px; margin-bottom: 8px; }
         .notice.warn { background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.35); color: ${dark ? '#fcd34d' : '#92400e'}; }
         .sec-title { font-weight: 600; font-size: 11.5px; margin-bottom: 6px; }
@@ -828,6 +1070,8 @@
         renderPopover();
       });
     });
+
+    if (activeTab === 'trends') bindTrendTooltip(popoverShadow, capsuleSeries, capsuleTrendOpts);
 
     popoverShadow.querySelector('[data-action="goto-pricing"]')?.addEventListener('click', () => {
       activeTab = 'settings';

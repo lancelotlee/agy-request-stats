@@ -309,6 +309,7 @@ export function computeTimeSeries(calls, bucketMs, pricingEngine, options = {}) 
     ttftCount: 0,
     speedOut: 0,
     speedSec: 0,
+    byModel: new Map(),
   });
 
   // Pre-fill continuous local slots so the X-axis matches a clean full timeline (like 00h-23h or 30 daily ticks).
@@ -361,17 +362,35 @@ export function computeTimeSeries(calls, bucketMs, pricingEngine, options = {}) 
     const key = alignLocalBucket(call.timestampMs, granularity);
     if (!buckets.has(key)) buckets.set(key, makeEmpty(key));
     const b = buckets.get(key);
+    const inTok = Math.max(0, Number(call.inputTokens) || 0);
+    const cacheRead = Math.max(0, Number(call.cacheReadTokens) || 0);
+    const outTok = Math.max(0, Number(call.outputTokens) || 0);
+    const callCostUsd = pricingEngine.calculateCallCost(call).totalUsd;
+    const modelKey = call.modelDisplay || call.modelRaw || 'Unknown';
+
     b.requests += 1;
-    b.inputTokens += Math.max(0, Number(call.inputTokens) || 0);
-    b.cacheReadTokens += Math.max(0, Number(call.cacheReadTokens) || 0);
-    b.outputTokens += Math.max(0, Number(call.outputTokens) || 0);
-    b.costUsd += pricingEngine.calculateCallCost(call).totalUsd;
+    b.inputTokens += inTok;
+    b.cacheReadTokens += cacheRead;
+    b.outputTokens += outTok;
+    b.costUsd += callCostUsd;
+
+    let m = b.byModel.get(modelKey);
+    if (!m) {
+      m = { requests: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0 };
+      b.byModel.set(modelKey, m);
+    }
+    m.requests += 1;
+    m.inputTokens += inTok;
+    m.cacheReadTokens += cacheRead;
+    m.outputTokens += outTok;
+    m.costUsd += callCostUsd;
+
     if (call.ttftSec != null && call.ttftSec > 0) {
       b.ttftSum += call.ttftSec;
       b.ttftCount += 1;
     }
-    if (call.streamSec != null && call.streamSec >= minStream && (call.outputTokens || 0) >= minAvgOut) {
-      b.speedOut += call.outputTokens;
+    if (call.streamSec != null && call.streamSec >= minStream && outTok >= minAvgOut) {
+      b.speedOut += outTok;
       b.speedSec += call.streamSec;
     }
   }
@@ -388,6 +407,16 @@ export function computeTimeSeries(calls, bucketMs, pricingEngine, options = {}) 
       costUsd: b.costUsd,
       avgTtftSec: b.ttftCount ? b.ttftSum / b.ttftCount : null,
       avgSpeed: b.speedSec > 0 ? b.speedOut / b.speedSec : null,
+      byModel: Object.fromEntries(
+        [...b.byModel.entries()].map(([model, m]) => [model, {
+          requests: m.requests,
+          inputTokens: m.inputTokens,
+          cacheReadTokens: m.cacheReadTokens,
+          outputTokens: m.outputTokens,
+          totalTokens: m.inputTokens + m.cacheReadTokens + m.outputTokens,
+          costUsd: m.costUsd,
+        }]),
+      ),
     }));
 }
 
